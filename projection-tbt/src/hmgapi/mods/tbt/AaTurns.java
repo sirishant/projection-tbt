@@ -272,6 +272,19 @@ final class AaTurns {
         this.handler = handler;
     }
 
+    // The next turn arrived without its own step. Keep stepKey to reject a late
+    // repeat of the previous dump, but never reuse its maneuver or lane metadata.
+    void forgetStep() {
+        stepType = -1;
+        stepLanesFor = -1;
+        stepLanes = null;
+        if (laneFromDump) laneWant = NO_LANES;
+        laneFromDump = false;
+        departBearing = -1;
+        headShown = -1f;
+        handler.removeCallbacks(headTick);
+    }
+
     // ---- from the AA library
 
     void nextTurn(String str, int side, int ev, int angle, int number) {
@@ -283,6 +296,7 @@ final class AaTurns {
                 dumps = true;
                 byte[] step = AaDump.step(AaDump.message(str, 'S'));
                 String key = stepKey(str, step);
+                if (key.equals(stepKey) && stepLanesFor != turnId) return;
                 if (!key.equals(stepKey)) {   // another maneuver's message: its own id, before its lanes and turn
                     stepKey = key;
                     turnId++;
@@ -371,6 +385,7 @@ final class AaTurns {
             boolean carry = !dumps && lanesLast && laneTurn == turnId;
             turnId++;
             if (carry) laneTurn = turnId;
+            if (dumps) forgetStep();
         }
         if (newManeuver) {
             // the last maneuver's distance isn't this one's: its frame waits for its own
@@ -671,9 +686,9 @@ final class AaTurns {
      * EndScreen's 8 s.
      */
     void stop() {
-        departBearing = -1;
-        headShown = -1f;
-        handler.removeCallbacks(headTick);
+        forgetStep();
+        stepKey = null;
+        stepNew = dumps = turnSeen = lanesLast = false;
         distanceCame();
         distanceless = false;
         trap(0, 0, -1, SystemClock.elapsedRealtime());
@@ -1322,6 +1337,10 @@ final class AaTurns {
         // Codes from gen5w-garage's cluster-icons (a US Ioniq 5 on 260903, filmed parked): 173/174
         // draw a ramp leaving right/left, 144/145 a Y fork, 72/73 a U-turn, 68/69 a sharp turn.
         // 81/82 (used for exits before) draw an S-curve onto a road beside: merges now.
+        // A delayed dump cannot override an explicit side on the actual turn.
+        int stepType = this.stepType;
+        if ((side == RIGHT && (stepType == RAMP_U_LEFT || stepType == RAMP_SHARP_LEFT))
+                || (side == LEFT && (stepType == RAMP_U_RIGHT || stepType == RAMP_SHARP_RIGHT))) stepType = -1;
         if (ev == ON_RAMP && (stepType == RAMP_U_LEFT || stepType == RAMP_U_RIGHT)) {
             displayType = stepType == RAMP_U_RIGHT ? 73 : 72;
             direction = 270;

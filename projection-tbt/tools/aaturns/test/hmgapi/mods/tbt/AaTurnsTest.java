@@ -1117,6 +1117,51 @@ public final class AaTurnsTest {
         Car.unit = Car.DISTANCE_MILES;
     }
 
+    static void missingStep() {
+        Handler h = new Handler();
+        Cluster cluster = new Cluster();
+        AaTurns t = new AaTurns(new android.content.Context(), cluster, h);
+        t.standardTurns = true;
+        t.status(1);
+        String left = Dumps.step(19, "Ramp A");
+        t.nextTurn(left, 0, 33, 0, 0);
+        t.nextTurn("Ramp A", 1, 7, -1, 0);
+        t.nextTurnDistance(800, 20, 800, 1);
+        t.nextTurn("Ramp A", 1, 7, -1, 0);
+        check("repeated turn retains its own U-ramp", t.displayType == 72);
+        cluster.calls.clear();
+        t.nextTurn("Ramp B", 2, 7, -1, 0);
+        h.advance(2000);
+        t.nextTurnDistance(800, 20, 800, 1);
+        String trace = cluster.calls.toString();
+        check("right ramp after left U-ramp without new step: " + trace,
+                trace.contains("tbt 173 65535 30.0") && !trace.contains("tbt 72 "));
+        t.nextTurn(left, 0, 33, 0, 0);
+        t.nextTurn("Ramp B", 2, 7, -1, 0);
+        check("delayed previous step ignored", t.displayType == 173 && t.stepType == -1);
+        t.nextTurn(Dumps.step(18, "Ramp B"), 0, 33, 0, 0);
+        t.nextTurn("Ramp B", 2, 7, -1, 0);
+        check("late current step supplies sharp right ramp", t.displayType == 68);
+        t.nextTurn("Ramp C", 2, 7, -1, 0);
+        check("sharp ramp data expires even when side stays the same", t.displayType == 173);
+        t.nextTurn(Dumps.step(4, "Keep"), 0, 33, 0, 0);
+        t.nextTurn("Keep", 2, 3, -1, 0);
+        t.nextTurn("Ordinary", 2, 3, -1, 0);
+        check("slight turn without metadata after keep", t.displayType == 66 && !t.isKeep());
+        t.nextTurn(Dumps.step(33, "Circle"), 0, 33, 0, 0);
+        t.nextTurn("Circle", 2, 13, 90, 0);
+        t.nextTurn("Circle", 3, 12, -1, 0);
+        check("exit still retains its roundabout card", t.displayType == 201);
+        t.nextTurn("New Circle", 2, 13, 90, 0);
+        check("new roundabout uses default without previous step", t.displayType == 99);
+        t.nextTurn(left, 0, 33, 0, 0);
+        t.status(0);
+        t.status(1);
+        t.nextTurn("Fresh route", 1, 7, -1, 0);
+        check("pending metadata cleared on stop", t.displayType == 174);
+        card("contradictory left U-ramp dump with explicit right turn", 7, 2, 19, "173 30");
+    }
+
     /** the far card for one maneuver, as nextTurn sets it: "type dir" */
     static String card(int ev, int side, int stepType) {
         AaTurns t = new AaTurns(new android.content.Context(), new Cluster(), new Handler());
@@ -1137,6 +1182,7 @@ public final class AaTurnsTest {
      * forks the Y cards, exits the ramp leaving, keeps the bear-off cards, merges the S-curve.
      */
     static void clusterIcons() {
+        missingStep();
         final int RIGHT = 2, LEFT = 1, METERS = 1;
         card("fork right: the Y, right (144)", AaTurns.FORK, RIGHT, 26, "144 0");
         card("fork left: the Y, left (145)", AaTurns.FORK, LEFT, 25, "145 0");
