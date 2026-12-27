@@ -5,6 +5,13 @@ public final class Points {
     public static final int FOCUS_NATIVE = 17;
     public static final java.util.Map<Object, Object> receivers = new java.util.IdentityHashMap<Object, Object>();
     public static Object get(ClassLoader cl, String point, Object target) {
+        if (target instanceof int[]) {
+            int[] r = (int[])target;
+            if ("framework.TurnList.number".equals(point)) return r[0];
+            if ("framework.TurnList.type".equals(point)) return r[1];
+            if ("framework.TurnList.distance".equals(point)) return r[2];
+            if ("framework.TurnList.unit".equals(point)) return r[3];
+        }
         if ("gpm.cluster_type.image".equals(point)) return IMAGE;
         if ("gpm.cluster_type.enum".equals(point)) return ENUM;
         if ("gpm.receiver.focus_native".equals(point)) return FOCUS_NATIVE;

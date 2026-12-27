@@ -2,6 +2,7 @@ package hmgapi.mods.tbt;
 
 /** Records the actual hook dispatcher; AaTurns' cluster behavior has its own test suite. */
 final class AaTurns {
+    boolean chargePlan, previewTurns;
     static final java.util.List<AaTurns> instances = new java.util.ArrayList<AaTurns>();
     final java.util.List<String> calls = new java.util.ArrayList<String>();
     boolean standardTurns;

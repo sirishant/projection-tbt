@@ -25,6 +25,25 @@ final class NaviArrival {
 
     private NaviArrival() {}
 
+    static final String COMPASS = "hmgapi.mods.tbt.CRETA_COMPASS";
+    static int heading(float dial) {
+        if (!(dial >= 0 && dial <= 360)) return -1;
+        float snapped = Math.round(dial/22.5f)*22.5f;
+        return Math.abs(snapped-dial) <= .1f ? Math.round(360f-snapped)%360 : -1;
+    }
+
+    // Observe the unmodified stock type-8 frame before navigation yields to AA.
+    static void compass(Context context,Object[] args) {
+        if (context == null || args == null || args.length != 9 || !Integer.valueOf(8).equals(args[0])
+                || !(args[2] instanceof Float)) return;
+        int h = heading((Float)args[2]);
+        if (h < 0) return;
+        try {
+            context.sendBroadcast(new Intent(COMPASS).setPackage(Tbt.GPM)
+                .putExtra("direction",h).putExtra("at",SystemClock.elapsedRealtime()));
+        } catch (RuntimeException ignored) { }
+    }
+
     static void install(final ModContext mod, Context context) {
         if (context == null) return;
         try {

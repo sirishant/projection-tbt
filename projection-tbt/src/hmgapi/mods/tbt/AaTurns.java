@@ -157,7 +157,7 @@ final class AaTurns {
 
     /** this step is Maps' keep left/right (a slight turn to the library) */
     boolean isKeep() {
-        return event == SLIGHT_TURN && (stepType == KEEP_LEFT || stepType == KEEP_RIGHT);
+        return event == SLIGHT_TURN && keepSide(stepType, rawSide);
     }
     /**
      * This connection has guided through a clockwise roundabout: the roundabouts in the turns
@@ -176,6 +176,118 @@ final class AaTurns {
      * destination icons. The HUD's turn list keeps the projection icons, as the car's does.
      */
     boolean standardTurns;
+    boolean previewTurns;
+    private String preview, baseRoad;
+    private int previewTurn = -1;
+    private final boolean[] aheadNamed = new boolean[3];
+    // The native callbacks collapse keeps and some ramps into ordinary turns.
+    // Retain the matching NavigationNotification steps for just this batch.
+    private final int[] aheadExact = {-1, -1, -1};
+    private int lastSteps = -1, lastCards = -1, lastFirst = -1;
+    private void resetBatch() {
+        for (int k = 0; k < 3; k++) {
+            aheadOk[k] = aheadNamed[k] = false;
+            aheadExact[k] = -1;
+        }
+    }
+
+    private void readAhead(byte[] state) {
+        resetBatch();
+        if (state == null) { clearSecondary(); return; }
+        java.util.List<byte[]> steps = AaDump.fields(state, 1);
+        int n = steps.size();
+        for (int k = 0; k < 3 && k + 1 < n; k++)
+            aheadExact[k] = AaDump.maneuverType(steps.get(k + 1));
+        if (lastSteps != n) {
+            Log.i("HMG-API", "[projection-tbt] AA navigation steps=" + n);
+            lastSteps = n;
+        }
+        if (n < 2 || AaDump.maneuverType(steps.get(0)) <= 0) {
+            // A refreshed notification may have lost its following step.
+            // It need not be followed by an explicit zero-count list.
+            clearSecondary();
+        } else {
+            // A new snapshot takes precedence over the previous distance batch.
+            hudFresh = false;
+            int icon = exactFollowingIcon(aheadExact[0]);
+            if (preview != null && (icon == 0 || icon != nextIcon)) previewAhead(0);
+        }
+    }
+
+    // NavigationManeuver types in step 2. F2 can carry an icon even when
+    // there is no corresponding position. Never submit a guessed distance.
+    static int exactFollowingIcon(int type) {
+        switch (type) {
+            case KEEP_LEFT: return 149;
+            case KEEP_RIGHT: return 147;
+            case 5: return 71;
+            case 6: return 66;
+            case 7: return 70;
+            case 8: return 67;
+            case 9: return 69;
+            case 10: return 68;
+            case 11: return 72;
+            case 12: return 73;
+            case 13: case 15: case 21: case 23: return 174;
+            case 14: case 16: case 22: case 24: return 173;
+            case 25: return 145;
+            case 26: return 144;
+            case 27: return 82;
+            case 28: return 81;
+            case 29: return 172;
+            case 36: return 65;
+            case 39: case 40: return DEST_AHEAD;
+            case 41: return DEST_LEFT;
+            case 42: return DEST_RIGHT;
+            default: return 0;
+        }
+    }
+
+    private void clearSecondary() {
+        resetBatch();
+        boolean hadIcon = hudFresh || hudNext != 0;
+        hudFresh = false;
+        nextIcon = 0;
+        if (preview != null) previewAhead(0);
+        if (hadIcon && navLive && hasTurn && !rerouteShown && !stepNew) sendHudList();
+    }
+
+    // Keep the current road intact. Only preview a subsequent instruction
+    // if the phone paired its event with an inter-step distance.
+    String withPreview(String base) {
+        if (!previewTurns || arHud || preview == null || previewTurn != turnId ||
+                rerouting || event == DEPART || event == DESTINATION || isRoundabout(event)
+                || base == null || base.isEmpty()) return base;
+        return RoadLine.followedBy(base, preview);
+    }
+
+    void previewAhead(int count) {
+        if (!previewTurns || arHud) return;
+        String cue = null;
+        if (count > 0 && aheadNamed[0] && aheadOk[0] && aheadMeters[0] > 0 && aheadMeters[0] <= 300) {
+            int side = aheadSide[0], ev = aheadEv[0];
+            int icon = ahead(0);
+            if (icon == 147 || icon == 149) cue = icon == 147 ? "Keep R" : "Keep L";
+            else if ((icon == 173 || icon == 174) && aheadExact[0] >= 21 && aheadExact[0] <= 24)
+                cue = icon == 173 ? "Exit R" : "Exit L";
+            else if (ev == TURN && (icon == 67 || icon == 70)) cue = side == LEFT ? "Left" : side == RIGHT ? "Right" : null;
+            else if (ev == FORK && (side == LEFT || side == RIGHT)) cue = side == LEFT ? "Keep L" : "Keep R";
+            else if (ev == OFF_RAMP && (side == LEFT || side == RIGHT)) cue = side == LEFT ? "Exit L" : "Exit R";
+            else if (ev == U_TURN) cue = "U-turn";
+        }
+        boolean changed = preview != null || cue != null;
+        preview = cue;
+        previewTurn = turnId;
+        if (changed && baseRoad != null) sendRoad(baseRoad);
+    }
+
+    void forgetPreview() {
+        preview = baseRoad = null;
+        previewTurn = -1;
+        hudFresh = false;
+        nextIcon = 0;
+        resetBatch();
+    }
     /**
      * The car has an AR HUD (ArHud.present: yes, or not known). With standard turns it keeps
      * the format the AR HUD was tested with on a US Ioniq 5 (standard()): the car
@@ -235,6 +347,10 @@ final class AaTurns {
     int turnId;
     /** the last step message's maneuver (stepKey()) */
     String stepKey;
+    // Field 4 can change while the maneuver and road in fields 1 and 2 stay put.
+    int circleExit = -1, circleAngle = -1;
+    String pendingStepCue;
+    long stepCueAt;
     boolean dumps, stepNew, turnSeen;
     /**
      * With tbt_standard, a TURN's intersection is drawn from its lanes' arrows (laneDiagram), the
@@ -251,6 +367,24 @@ final class AaTurns {
     boolean lanesLast;
     // destination and the remaining trip
     String destName;
+    String stopAddress, stopPlace, chargeLabel, plannedTime, leave;
+    boolean chargePlan;
+    private int capacityWh = -1;
+    private long capacityModified = -1;
+    private int learnedCapacity() {
+        try {
+            java.io.File f = new java.io.File(context.getFilesDir(), "capacity_wh");
+            long modified = f.lastModified();
+            if (modified == 0) return -1;
+            if (modified != capacityModified) {
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+                try { capacityWh = Integer.parseInt(r.readLine().split(" ")[0]); }
+                finally { r.close(); }
+                capacityModified = modified;
+            }
+            return capacityWh;
+        } catch (Exception unavailable) { return -1; }
+    }
     int estPoint;
     int tripMeters = -1, tripSeconds = -1, tripUnit, tripGen, sentGen;
     int lastUsm = -2;
@@ -275,6 +409,8 @@ final class AaTurns {
     // The next turn arrived without its own step. Keep stepKey to reject a late
     // repeat of the previous dump, but never reuse its maneuver or lane metadata.
     void forgetStep() {
+        circleExit = circleAngle = -1;
+        pendingStepCue = null;
         stepType = -1;
         stepLanesFor = -1;
         stepLanes = null;
@@ -285,20 +421,72 @@ final class AaTurns {
         handler.removeCallbacks(headTick);
     }
 
+    private String forecastLeg, arrival;
+    private long legWh = -1;
+    private EnergyForecast.Stop earlyStop;
+    private long earlyAt;
+    private final Runnable expireForecast = new Runnable() {
+        public void run() {
+            String before = destinationText();
+            resetForecast();
+            if (before != null && !before.equals(destinationText())) sendDestName();
+        }
+    };
+    private void resetForecast() {
+        handler.removeCallbacks(expireForecast);
+        arrival = null;
+        earlyStop = null;
+    }
+    private void pairForecast(EnergyForecast.Stop stop, long age) {
+        if (forecastLeg == null || (stop.departureWh > 0 ? stop.departureWh : -1) != legWh) return;
+        int cap = learnedCapacity();
+        if (cap < 30000 || cap > 55000 || stop.wh < 0 || stop.wh > cap) return;
+        arrival = "Arr " + Math.round(100f * stop.wh / cap) + "%";
+        if (leave != null && legWh > 0 && legWh <= cap)
+            leave = "To " + ((legWh * 100 + cap - 1) / cap) + "%";
+        handler.postDelayed(expireForecast, 90000 - age);
+    }
+    private void energy(String dump) {
+        String before = destinationText();
+        resetForecast();
+        EnergyForecast e = EnergyForecast.parse(EnergyForecast.unpack(dump));
+        if (chargePlan && !arHud && e != null && e.count > 0) {
+            EnergyForecast.Stop first = e.stops[0];
+            if (first.wh >= 0 && (e.next.wh < 0 || e.next.wh == first.wh)) {
+                // Maps can send the forecast before its state, including on a target revision.
+                if (forecastLeg == null || (first.departureWh > 0 ? first.departureWh : -1) != legWh) {
+                    earlyStop = first;
+                    earlyAt = SystemClock.elapsedRealtime();
+                } else pairForecast(first, 0);
+            }
+            Log.i("HMG-API","[projection-tbt] GAL forecast stops=" + e.count
+                    + " next=" + (first.wh >= 0) + " final=" + (e.stops[e.count-1].wh >= 0)
+                    + " pairing=" + (earlyStop != null ? "pending" : arrival != null ? "matched" : "rejected"));
+        }
+        if (before != null && !before.equals(destinationText())) sendDestName();
+    }
+
     // ---- from the AA library
 
     void nextTurn(String str, int side, int ev, int angle, int number) {
+        if (ev == EV_DUMP && str != null && str.startsWith("E ")) {
+            energy(str); // no raw forecast logs, broadcasts or navigation state changes
+            return;
+        }
         heard = true;
         if (ev == EV_DUMP) {
             Log.d("NAVDUMP", String.valueOf(str));
             hmgapi.hook.ProjectionHooks.navigationDump(str);   // to mods that asked for projection events (EGMP's route data)
             if (str != null && str.startsWith("S ")) {   // a new step message: its lanes, if any, come with it
                 dumps = true;
-                byte[] step = AaDump.step(AaDump.message(str, 'S'));
+                pendingStepCue = null;
+                byte[] state = AaDump.message(str, 'S');
+                byte[] step = AaDump.step(state);
                 String key = stepKey(str, step);
                 if (key.equals(stepKey) && stepLanesFor != turnId) return;
                 if (!key.equals(stepKey)) {   // another maneuver's message: its own id, before its lanes and turn
                     stepKey = key;
+                    forgetPreview();
                     turnId++;
                     stepNew = true;
                     turnSeen = false;
@@ -306,6 +494,15 @@ final class AaTurns {
                 lanesNow = null;
                 lanesLast = false;
                 stepType = AaDump.maneuverType(step);
+                readAhead(state);
+                readStop(state, step);
+                byte[] circle = stepType == AaDump.RB_CW_ANGLE ? AaDump.field(step, 1) : null;
+                circleExit = circle == null ? -1 : AaDump.varint(circle, 2, -1);
+                circleAngle = circle == null ? -1 : AaDump.varint(circle, 3, -1);
+                if (!stepNew && (isKeep() || foldedRamp(event, rawSide) || matchesCircle(event, turnAngle, turnNumber))) {
+                    pendingStepCue = AaDump.stepText(step, 4);
+                    stepCueAt = SystemClock.elapsedRealtime();
+                }
                 stepLanes = AaDump.lanes(step);
                 stepLanesFor = turnId;
                 departBearing = stepType == AaDump.DEPART ? AaDump.headBearing(AaDump.road(step)) : -1;
@@ -352,11 +549,30 @@ final class AaTurns {
             return;
         }
         if (ev == EV_AHEAD_END) {
-            if (number > 0) sendAhead(Math.min(number, 3));
+            // Only a contiguous prefix has meaningful distances. Never move
+            // a later turn into a missing earlier slot or invent a distance.
+            int n = 0;
+            while (n < number && n < 3 && aheadOk[n]) n++;
+            int first = n > 0 ? ahead(0) : 0;
+            if (n != lastCards || first != lastFirst) {
+                Log.i("HMG-API", "[projection-tbt] AA upcoming reported=" + number
+                        + " paired=" + n + " firstIcon=" + first);
+                lastCards = n;
+                lastFirst = first;
+            }
+            if (n > 0) {
+                previewAhead(n);
+                sendAhead(n);
+            } else {
+                // NavigationCluster rejects a zero-length TurnList array.
+                clearSecondary();
+            }
+            resetBatch();
             return;
         }
         if (ev >= EV_AHEAD && ev < EV_AHEAD_END) {
             int k = ev - EV_AHEAD;
+            aheadNamed[k] = true;
             aheadName[k] = str == null ? "" : str;
             aheadSide[k] = side;
             aheadAng[k] = angle;
@@ -365,6 +581,14 @@ final class AaTurns {
             aheadOk[k] = false;
             return;
         }
+        // The library reports the changing instruction as its road. Accept a
+        // refresh only for the matching callback immediately following this dump.
+        boolean cueRefresh = !rerouting && pendingStepCue != null && !pendingStepCue.isEmpty()
+                && pendingStepCue.equals(str) && stepLanesFor == turnId
+                && SystemClock.elapsedRealtime() - stepCueAt <= 500
+                && ev == event && side == rawSide
+                && (isKeep() || foldedRamp(ev, side) || matchesCircle(ev, angle, number));
+        pendingStepCue = null;
         if (rerouting) {   // the new route's first turn
             rerouting = false;
             rerouteShown = false;
@@ -376,13 +600,15 @@ final class AaTurns {
         boolean first = road == null;
         int was = event;
         // rawSide, not turnSide: a U-turn with no side is shown as LEFT, and would count as a new turn at every resend
-        boolean newManeuver = ev != event || side != rawSide || (str == null ? road != null : !str.equals(road));
+        boolean newManeuver = !cueRefresh && (ev != event || side != rawSide
+                || (str == null ? road != null : !str.equals(road)));
         if (stepNew) {
             stepNew = false;   // its message gave it its id (and its lanes, if they came first)
         } else if (newManeuver) {
             // no new message for it: lanes only go with it from that same message. Without dumps
             // there's no message to tell by: lanes just before it count as its own
             boolean carry = !dumps && lanesLast && laneTurn == turnId;
+            forgetPreview();
             turnId++;
             if (carry) laneTurn = turnId;
             if (dumps) forgetStep();
@@ -405,7 +631,7 @@ final class AaTurns {
         switch (ev) {
             case DEPART:
                 if (first) {
-                    cluster.destinationName(0, road);
+                    cluster.destinationName(0, standardTurns && !arHud ? RoadLine.page(road) : road);
                     distance = -1f;
                 } else {
                     sendRoad(road);
@@ -426,7 +652,7 @@ final class AaTurns {
                 setRampType(ev, turnSide);
                 break;
             case ROUNDABOUT_EXIT: case ROUNDABOUT_ENTER_AND_EXIT:
-                sendRoad(road);
+                sendRoad(cardRoad());
                 setRoundaboutType(ev, turnSide, turnAngle);
                 break;
             case DESTINATION:
@@ -436,7 +662,8 @@ final class AaTurns {
                 // last distance until Android Auto sends its own (ch0iiih's 0.1.82)
                 if (was != DESTINATION) meters = -1;
                 // its text, not the last turn's road (ch0iiih's 0.1.84)
-                sendRoad(road == null ? "" : road);
+                String label = cardRoad();
+                sendRoad(label == null ? "" : label);
                 displayType = side == RIGHT ? DEST_RIGHT : side == LEFT ? DEST_LEFT : DEST_AHEAD;
                 direction = 0;
                 break;
@@ -464,7 +691,7 @@ final class AaTurns {
                 + " number " + turnNumber + " -> type " + displayType + " dir " + direction;
         if (standardTurns) {
             int[] n = arHud || event == DESTINATION ? standard(ev(), side(), displayType, direction, GUIDE_WINDOW)
-                    : ownNear(ev(), side(), displayType, direction);
+                    : currentNear();
             int[] hw = highwayNow();
             if (hw != null) s += ", lanes: event " + hw[0] + " side " + hw[1];
             if (stepLanesFor == turnId) s += ", step type " + stepType + ", step lanes " + laneText(stepLanes);
@@ -482,9 +709,36 @@ final class AaTurns {
 
     final RoadLine roadLine = new RoadLine();
 
+    boolean matchesCircle(int ev, int angle, int number) {
+        return ev == ROUNDABOUT_ENTER_AND_EXIT && stepType == AaDump.RB_CW_ANGLE
+                && angle > 0 && angle <= 360 && angle == circleAngle
+                && number > 0 && number < 100 && number == circleExit;
+    }
+
+    // Keep the unmodified callback string for step identity. A road-only
+    // approach otherwise omits the exit ordinal on both cluster text paths.
+    String cardRoad() {
+        if (event == DESTINATION && (chargeLabel != null || stopPlace != null) && stepLanesFor == turnId
+                && ((stepType == 39 && rawSide != LEFT && rawSide != RIGHT)
+                || (stepType == 40 && rawSide != LEFT && rawSide != RIGHT)
+                || (stepType == 41 && rawSide == LEFT) || (stepType == 42 && rawSide == RIGHT))) {
+            String name = stopPlace == null ? road : stopPlace;
+            return chargeLabel == null ? name : chargeText(name);
+        }
+        if (!standardTurns || arHud || stepLanesFor != turnId
+                || !matchesCircle(event, turnAngle, turnNumber)) return road;
+        String text = roadText(road);
+        String prefix = "Exit " + circleExit;
+        if (text == null || text.trim().isEmpty()) return prefix;
+        if (text.toLowerCase(java.util.Locale.ROOT).contains("exit")) return text;
+        return prefix + " - " + text;
+    }
+
     /** the road line, only when it changes (RoadLine) */
     void sendRoad(String r) {
-        if (roadLine.due(r, SystemClock.elapsedRealtime())) cluster.crossroadName(roadLine.line());
+        if (standardTurns && !arHud) r = RoadLine.card(r);
+        baseRoad = r;
+        if (roadLine.due(withPreview(r), SystemClock.elapsedRealtime())) cluster.crossroadName(roadLine.line());
     }
 
     static String roadText(String road) {
@@ -499,7 +753,7 @@ final class AaTurns {
             aheadMeters[k] = meters;
             aheadE3[k] = e3;
             aheadUnit[k] = unitFlags & 0xff;
-            aheadOk[k] = true;
+            aheadOk[k] = aheadNamed[k] && meters >= 0;
             return;
         }
         if ((unitFlags & FLAG_TRIP) != 0) {
@@ -609,6 +863,9 @@ final class AaTurns {
      * Without it the AR HUD broke for about a minute after a missed exit on a US EV6.
      */
     void reroute() {
+        clearSecondary();
+        forgetPreview();
+        readStop(null, null);
         if (!standardTurns || rerouting) return;
         rerouting = true;
         handler.removeCallbacks(rerouteShow);
@@ -640,11 +897,11 @@ final class AaTurns {
      */
     boolean head() {
         handler.removeCallbacks(headTick);
-        int h = car == null ? -1 : car.heading();
         if (!standardTurns || !navLive || rerouteShown || departBearing < 0) {
             headShown = -1f;
             return false;
         }
+        int h = car == null ? -1 : car.heading();
         if (h < 0) {
             // no heading yet, or none for a while: what's shown stays, asked again
             handler.postDelayed(headTick, HEAD_TICK_MS);
@@ -686,6 +943,12 @@ final class AaTurns {
      * EndScreen's 8 s.
      */
     void stop() {
+        lastSteps = lastCards = lastFirst = -1;
+        forgetPreview();
+        stopAddress = stopPlace = chargeLabel = plannedTime = leave = null;
+        resetForecast();
+        forecastLeg = null;
+        legWh = -1;
         forgetStep();
         stepKey = null;
         stepNew = dumps = turnSeen = lanesLast = false;
@@ -837,6 +1100,16 @@ final class AaTurns {
         return phoneMeters && unit == Cluster.UNIT_M && meters >= 0 && meters < 1000;
     }
 
+    int[] currentNear() {
+        // Maps on the Creta reports the exit itself as event 13 too. Only
+        // step 44 confirms we are leaving a clockwise circle. Its event side
+        // describes circulation, so use the outward (left) branch.
+        if (stepLanesFor == turnId && stepType == AaDump.RB_EXIT_CW
+                && (event == ROUNDABOUT_ENTER_AND_EXIT || event == ROUNDABOUT_EXIT)
+                && clockwiseIcon(displayType)) return new int[] { TYPE_BRANCH_LEFT, 0 };
+        return ownNear(ev(), side(), displayType, direction);
+    }
+
     /**
      * {type, direction, bar} with standard turns and no AR HUD: the car's near view for this
      * maneuver while NearWindow says so (nearNow), else the icon with the bar off. Destinations
@@ -848,11 +1121,11 @@ final class AaTurns {
             nearNow = false;
             return standard(event, turnSide, displayType, direction, meters);
         }
-        int[] f = ownNear(ev(), side(), displayType, direction);
+        int[] f = currentNear();
         int[] hw = highwayNow();
         if (hw != null && hw[0] == STRAIGHT) f = new int[] { TYPE_TURN, 0 };   // staying on: the lanes draw the road that leaves
         int m = nearMeters(n);
-        boolean rb = f != null && (f[0] == TYPE_ROUNDABOUT_LEFT || f[0] == TYPE_ROUNDABOUT_RIGHT);
+        boolean rb = f != null && roundaboutIconType(displayType);
         float v = speed(n);
         if (window.away(turnId, meters)) {
             shownM = -1;
@@ -1275,22 +1548,61 @@ final class AaTurns {
         }
     }
 
+    // Match the step's own route shields only. "Service Rd toward NH 48" and
+    // "NH 48 Service Road" do not establish that the maneuver is on the highway.
+    private static final java.util.regex.Pattern HIGHWAY = java.util.regex.Pattern.compile(
+            "(?i)(?:Stay on )?[NS]H[ -]?[0-9]{1,4}[A-Z]{0,2}(?:(?: +| */ *)(?:[NS]H)[ -]?[0-9]{1,4}[A-Z]{0,2})*");
+
+    static int straightCard(String name) {
+        return name != null && HIGHWAY.matcher(name.trim()).matches() ? 172 : 65;
+    }
+
+    // Only promote a folded ramp when both the shape and the side agree.
+    boolean foldedRamp(int ev, int side) {
+        return foldedRamp(stepType, ev, side);
+    }
+
+    static boolean foldedRamp(int stepType, int ev, int side) {
+        if (ev == SLIGHT_TURN) {
+            return (side == LEFT && (stepType == 13 || stepType == 21))
+                    || (side == RIGHT && (stepType == 14 || stepType == 22));
+        }
+        if (ev == TURN) {
+            return (side == LEFT && (stepType == 15 || stepType == 23))
+                    || (side == RIGHT && (stepType == 16 || stepType == 24));
+        }
+        return false;
+    }
+
+    static boolean keepSide(int type, int side) {
+        return (type == KEEP_LEFT && side == LEFT) || (type == KEEP_RIGHT && side == RIGHT);
+    }
+
     void setTurnType(int ev, int side) {
+        if (foldedRamp(ev, side)) {
+            set(side, 173, 30, 174, 330);
+            return;
+        }
         switch (ev) {
-            case STRAIGHT: case DEPART:   // a depart step: straight, never the last route's arrow
+            case STRAIGHT:
+                displayType = stepType == AaDump.DEPART ? 65 : straightCard(road);
+                direction = 0;
+                break;
+            case DEPART:
                 displayType = 65;
                 direction = 0;
                 break;
             case MERGE:
                 // the cluster's S-curve onto a road beside (81 right, 82 left; gen5w-garage's
-                // cluster-icons, US Ioniq 5 260903); no side: straight
-                set(side, 81, 30, 82, 330);
+                // cluster-icons, US Ioniq 5 260903). A neutral merge keeps the road centered.
+                displayType = aheadType(ev, side, -1);
+                direction = side == RIGHT ? 30 : side == LEFT ? 330 : 0;
                 break;
             case SLIGHT_TURN:
                 // Maps' keep left/right (the dump's exact type; the library folds them into slight
                 // turns): the car navigation's bear-off cards with the road going on (147 right,
                 // 149 left), not a slight turn at a junction
-                if (isKeep()) set(side, 147, 30, 149, 330);
+                if (keepSide(stepType, side)) set(side, 147, 30, 149, 330);
                 else set(side, 66, 30, 71, 330);
                 break;
             case TURN:
@@ -1307,7 +1619,7 @@ final class AaTurns {
                 if (side == RIGHT || side == LEFT) {
                     set(side, 67, 90, 70, 270);
                 } else {
-                    displayType = 65;
+                    displayType = straightCard(road);
                     direction = 0;
                 }
                 break;
@@ -1456,16 +1768,24 @@ final class AaTurns {
             hudFresh = true;
         } else if (hudFresh) {
             next = nextIcon;
+        } else if (!stepNew && !aheadNamed[0]) {
+            next = exactFollowingIcon(aheadExact[0]);
         }
-        String r = road == null ? "" : road;
+        String r = cardRoad();
+        if (standardTurns && !arHud) r = RoadLine.card(r);
+        if (r == null) r = "";
         if (hudType == type && hudNext == next && r.equals(hudRoad)) return;
         byte[] name;
         try {
-            name = r.getBytes("UTF-16LE");
+            // Both apparently stale Creta cards followed maximum-length F2
+            // lists. Limit only this label to the preceding working size.
+            int end = Math.min(r.length(), standardTurns && !arHud ? RoadLine.CARD : 39);
+            if (end < r.length() && Character.isHighSurrogate(r.charAt(end - 1))) end--;
+            name = r.substring(0, end).getBytes("UTF-16LE");
         } catch (java.io.UnsupportedEncodingException e) {
             return;
         }
-        int n = Math.min(name.length, 78);
+        int n = name.length;
         byte[] f = new byte[n + 5];
         f[0] = HUD_LIST;
         f[1] = (byte) (next != 0 ? 2 : 1);
@@ -1542,8 +1862,123 @@ final class AaTurns {
         if (end != null) end.cancel();
     }
 
+    // Maps lists the next destination first. Only that entry can decorate
+    // the current leg. Field 2 within its charging data is max power in W.
+    void readStop(byte[] state, byte[] step) {
+        String before = destinationText();
+        stopAddress = stopPlace = chargeLabel = plannedTime = leave = null;
+        String nextLeg = chargePlan && !arHud && step != null ? AaDump.stepText(state, 2) : null;
+        EnergyForecast.Stop candidate = earlyStop;
+        earlyStop = null;
+        boolean changedLeg = forecastLeg != null && !forecastLeg.equals(nextLeg);
+        if (changedLeg) resetForecast();
+        forecastLeg = nextLeg;
+        long newWh = -1;
+        if ((standardTurns || chargePlan) && !arHud && state != null && step != null) {
+            byte[] next = AaDump.field(state, 2);
+            if (standardTurns && stepType >= 39 && stepType <= 42) {
+                stopAddress = AaDump.stepText(state, 2);
+                stopPlace = placeName(AaDump.stepText(step, 4), stopAddress);
+            }
+            byte[] station = next == null ? null : AaDump.field(next, 2);
+            if (station != null && station.length > 0) {
+                if (stopAddress == null) stopAddress = AaDump.stepText(state, 2);
+                int watts = AaDump.varint(station, 2, -1);
+                // Maps field 3 is planned charging seconds (int64, -1 if absent).
+                // Display whole minutes only. It is not a countdown or the driving ETA.
+                long seconds = AaDump.longField(station, 3, -1);
+                if (seconds > 0 && seconds <= 86400)
+                    plannedTime = Math.max(1L, (seconds + (chargePlan ? 59 : 30)) / 60) + "min";
+                long wh = AaDump.longField(station, 1, -1);
+                if (wh > 0) newWh = wh;
+                if (chargePlan && plannedTime != null && wh > 0) {
+                    int cap = learnedCapacity();
+                    if (cap >= 30000 && cap <= 55000 && wh <= cap)
+                        leave = "To " + ((wh * 100 + cap - 1) / cap) + "%";
+                }
+                if (leave != null || (standardTurns && !(wh == 0 && plannedTime == null)))
+                    chargeLabel = watts >= 1000 && watts <= 1000000
+                        ? "Charge " + (watts / 1000) + "kW" : "Charge";
+            }
+        }
+        if (legWh != newWh) resetForecast();
+        legWh = newWh;
+        if (candidate != null && !changedLeg && nextLeg != null) {
+            long age = SystemClock.elapsedRealtime() - earlyAt;
+            if (age >= 0 && age <= 2000) pairForecast(candidate, age);
+            Log.i("HMG-API","[projection-tbt] early forecast ageMs=" + age + " matched=" + (arrival != null));
+        }
+        if (before != null && !before.equals(destinationText())) sendDestName();
+    }
+
+    String chargeText(String name) {
+        if (leave != null) return leave + " " + plannedTime;
+        if (plannedTime != null) {
+            String line = chargeLabel + " " + plannedTime;
+            return RoadLine.fits(line, RoadLine.CARD) ? line : "Charge " + plannedTime;
+        }
+        return name == null || name.isEmpty() ? chargeLabel : chargeLabel + " - " + name;
+    }
+
+    // Only arrival cues include a place followed by the exact next address.
+    // Never infer it from the current road, or remember it for another trip.
+    static String placeName(String cue, String address) {
+        if (cue == null || address == null || address.trim().isEmpty()) return null;
+        String suffix = " " + address;
+        if (!cue.endsWith(suffix)) return null;
+        String place = cue.substring(0, cue.length() - suffix.length()).trim();
+        if (place.isEmpty() || place.equalsIgnoreCase(address)) return null;
+        String lower = place.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("turn ") || lower.startsWith("stay ") || lower.startsWith("head ")
+                || lower.startsWith("keep ") || lower.startsWith("continue ") || lower.startsWith("at ")) return null;
+        return place;
+    }
+
+    // On the 260902 cluster the destination pane clipped the 25-character label
+    // before the last percentage. Reserve the entire pair before fitting a place.
+    static String chargeLine(String place, String info) {
+        String suffix = " Charging Station";
+        if (place.endsWith(suffix)) place = place.substring(0,place.length()-suffix.length());
+        for (int n = 19-info.length(); n > 0; n--) {
+            String name = RoadLine.compact(place,n);
+            if (!name.isEmpty() && RoadLine.fits(name+" "+info,20)) return name+" "+info;
+        }
+        return info;
+    }
+
+    String destinationText() {
+        if (arHud || destName == null || destName.isEmpty()) return destName;
+        if (arrival != null && destName.equals(forecastLeg)) {
+            String info = leave == null ? arrival : arrival.substring(4) + " to " + leave.substring(3);
+            return chargeLine(stopPlace == null ? destName : stopPlace, info);
+        }
+        if (leave != null && destName.equals(stopAddress)) {
+            return chargeLine(stopPlace == null ? destName : stopPlace,
+                    leave + " " + plannedTime.replace("min","m"));
+        }
+        if (!standardTurns) return destName;
+        if (!destName.equals(stopAddress)) return RoadLine.page(destName);
+        if (chargeLabel == null) return RoadLine.page(stopPlace == null ? destName : stopPlace);
+        String line = plannedTime == null ? chargeLabel : chargeLabel + " " + plannedTime;
+        if (stopPlace == null) return RoadLine.page(line + " - " + destName);
+        String name = stopPlace;
+        String suffix = " Charging Station";
+        if (name.endsWith(suffix) && name.length() > suffix.length())
+            name = name.substring(0, name.length() - suffix.length());
+        if (plannedTime != null && line.startsWith("Charge ")) line = line.substring(7);
+        String full = name + " - " + line;
+        if (RoadLine.fits(full, RoadLine.PAGE)) return full;
+        if (plannedTime != null) {
+            // Reserve the minutes as a complete token even for long station names.
+            String shortName = RoadLine.compact(name, RoadLine.PAGE - 1 - plannedTime.length());
+            if (!shortName.isEmpty()) return shortName + " " + plannedTime;
+            return RoadLine.page(line);
+        }
+        return RoadLine.page(name);
+    }
+
     void sendDestName() {
-        if (destName != null) cluster.destinationName(0, destName);
+        if (destName != null) cluster.destinationName(0, destinationText());
     }
 
     // ---- lanes: "nn" lane count, then per lane 8 hex digits (type, then 3 arrow bytes)
@@ -1607,6 +2042,10 @@ final class AaTurns {
     /** whether this maneuver's lanes may show now (LaneWindow) */
     boolean laneWindow(long n) {
         if (!hasTurn || meters < 0) return false;
+        // Maps sends the active step's lanes as guidance starts (up to
+        // 1,413 m in the drive logs). Do not apply another speed delay.
+        // Unassociated library frames still use the original window.
+        if (laneFromDump && stepLanesFor == turnId) return meters <= 1500;
         return lanesWindow.open(turnId, laneMeters(n), speed(n), nearNow);
     }
 
@@ -1685,7 +2124,7 @@ final class AaTurns {
             case U_TURN: return r ? 73 : 72;
             case ON_RAMP: case OFF_RAMP: return r ? 173 : l ? 174 : 172;
             case FORK: return r ? 144 : l ? 145 : 172;
-            case MERGE: return r ? 81 : l ? 82 : 65;
+            case MERGE: return r ? 81 : l ? 82 : 172;
             case FERRY_BOAT: case FERRY_TRAIN: return 176;
             case DESTINATION: return r ? DEST_RIGHT : l ? DEST_LEFT : DEST_AHEAD;
             default: return 65;   // straight, depart, unknown
@@ -1705,6 +2144,11 @@ final class AaTurns {
     /** turn ahead k's icon (aheadType), its roundabouts clockwise once this connection has seen one */
     int ahead(int k) {
         int ev = aheadEv[k];
+        int exact = aheadExact[k], side = aheadSide[k];
+        if (ev == SLIGHT_TURN && keepSide(exact, side)) return side == RIGHT ? 147 : 149;
+        if (foldedRamp(exact, ev, side)) return side == RIGHT ? 173 : 174;
+        if (ev == STRAIGHT || (ev == NAME_CHANGE && aheadSide[k] != RIGHT && aheadSide[k] != LEFT))
+            return straightCard(aheadName[k]);
         return isRoundabout(ev) ? aheadRoundabout(ev, aheadAng[k], clockwiseSeen)[0] : aheadType(ev, aheadSide[k], aheadAng[k]);
     }
 
@@ -1713,20 +2157,16 @@ final class AaTurns {
     }
 
     void sendAhead(int n) {
-        int count = 0;
-        for (int k = 0; k < n; k++) if (aheadOk[k]) count++;
-        if (count == 0) return;
         int usm = Car.distanceUnit(context);
-        Cluster.Turn[] list = new Cluster.Turn[count];
-        int i = 0;
-        for (int k = 0; k < n && i < count; k++) {
-            if (!aheadOk[k]) continue;
+        Cluster.Turn[] list = new Cluster.Turn[n];
+        for (int k = 0; k < n; k++) {
             Cluster.Turn t = new Cluster.Turn();
             t.type = ahead(k);
             t.direction = isRoundabout(aheadEv[k]) ? aheadRoundabout(aheadEv[k], aheadAng[k], clockwiseSeen)[1] : Math.max(aheadAng[k], 0);
             t.traffic = 0;
-            t.no = i + 1;
+            t.no = k + 1;
             t.name = aheadName[k] == null ? "" : aheadName[k];
+            if (!arHud && (standardTurns || t.name.length() > 20)) t.name = RoadLine.listName(t.name);
             t.exitNumber = aheadExit[k] == 255 || aheadExit[k] < 0 ? "" : String.valueOf(aheadExit[k]);
             int m = aheadMeters[k], e3 = aheadE3[k], u = aheadUnit[k];
             int cu = Cluster.UNIT_M;
@@ -1746,19 +2186,15 @@ final class AaTurns {
             }
             t.distance = Math.max(0f, Math.min(65535f, d));
             t.unit = cu;
-            list[i++] = t;
+            list[k] = t;
         }
         cluster.turnList(list);
         // the HUD list gets the next turn now: the library sends the current turn and its
         // distance before the turns ahead, so nothing else would send it (hudNext is what was
         // sent, and stays so until sendHudList sends)
-        boolean first = aheadOk[0];
-        if (first) {
-            nextIcon = ahead(0);
-            hudFresh = true;
-        }
-        for (int k = 0; k < 3; k++) aheadOk[k] = false;
-        if (first && navLive && hasTurn && !rerouteShown) sendHudList();
+        nextIcon = list[0].type;
+        hudFresh = true;
+        if (navLive && hasTurn && !rerouteShown && !awaitingDistance) sendHudList();
     }
 
     // ---- remaining distance and arrival time

@@ -27,6 +27,9 @@ public class CarLink implements CarSide {
     static final String GPS_ACTION = "com.hkmc.telematics.gis.action.NAVI_GPS_CHANGED";
     static final String HEADING_EXTRA = "com.hkmc.telematics.gis.extra.HEADING";
     static final long HEADING_FRESH_MS = 5000;
+    private volatile int dial = -1;
+    private volatile long dialAt;
+    private boolean usingDial;
     private volatile int headingDeg = -1;
     private volatile long headingAt;
 
@@ -45,6 +48,19 @@ public class CarLink implements CarSide {
                     headingAt = SystemClock.elapsedRealtime();
                 }
             }, new android.content.IntentFilter(GPS_ACTION));
+            if (Tbt.GPM.equals(context.getPackageName())) {
+                // Require the privileged permission held by the factory navigation process.
+                context.registerReceiver(new android.content.BroadcastReceiver() {
+                    @Override public void onReceive(Context c,android.content.Intent i) {
+                        int d=i.getIntExtra("direction",-1);
+                        long at=i.getLongExtra("at",-1), now=SystemClock.elapsedRealtime();
+                        if (d>=0 && d<360 && at>=0 && at<=now && now-at<=2000 && at>=dialAt) {
+                            dial=d; dialAt=at;
+                        }
+                    }
+                },new android.content.IntentFilter(NaviArrival.COMPASS),
+                        "android.permission.WRITE_SECURE_SETTINGS",null);
+            }
         } catch (Throwable t) {
             mod.error(who + ": the car's heading (no compass at the end of guidance)", t);
         }
@@ -52,7 +68,14 @@ public class CarLink implements CarSide {
 
     @Override
     public int heading() {
-        return headingDeg >= 0 && SystemClock.elapsedRealtime() - headingAt <= HEADING_FRESH_MS ? headingDeg : -1;
+        long now = SystemClock.elapsedRealtime();
+        boolean stationary = dial >= 0 && now >= dialAt && now-dialAt <= 30000 && speedKmh() == 0f;
+        if (stationary != usingDial) {
+            usingDial = stationary;
+            mod.log(stationary ? "AA heading from stationary stock compass" : "AA heading back to fresh navigation GPS");
+        }
+        if (stationary) return dial;
+        return headingDeg >= 0 && now - headingAt <= HEADING_FRESH_MS ? headingDeg : -1;
     }
 
     @Override

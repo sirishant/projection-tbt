@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host regression: actual Tbt.appLoaded, with recording HMG-API stand-ins.
-# No manufacturer files needed. An optional argument checks the private CEEV AA library.
+# No manufacturer files needed. An optional argument checks the local AA receiver library.
 set -e
 cd "$(dirname "$0")"
 if [ -z "${ANDROID_JAR:-}" ]; then

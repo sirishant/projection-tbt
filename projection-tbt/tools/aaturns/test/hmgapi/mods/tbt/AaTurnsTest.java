@@ -236,8 +236,8 @@ public final class AaTurnsTest {
         expect("turns ahead: exit right 173 (the ramp leaving), fork with no side 172, destination on the right 113 (none 64)",
                 "list {1 173 0 [Exit 5] [] " + (800 / 1609f) + " 2} {2 172 0 [Y] [] " + (1600 / 1609f) + " 2} {3 113 0 [Home] [] "
                         + (3200 / 1609f) + " 2}", "hud f202acad00" + utf16("Split"));
-        check("turns ahead: unknown, merge, depart: straight (65)",
-                AaTurns.aheadType(0, 0, -1) == 65 && AaTurns.aheadType(10, 0, -1) == 65 && AaTurns.aheadType(1, 0, -1) == 65);
+        check("turns ahead: unknown and depart 65, neutral merge 172",
+                AaTurns.aheadType(0, 0, -1) == 65 && AaTurns.aheadType(10, 0, -1) == 172 && AaTurns.aheadType(1, 0, -1) == 65);
         check("turns ahead: on-ramp right 173, left 174; ferry 176; name change left 70",
                 AaTurns.aheadType(7, RIGHT, -1) == 173 && AaTurns.aheadType(7, LEFT, -1) == 174
                         && AaTurns.aheadType(16, 0, -1) == 176 && AaTurns.aheadType(2, LEFT, -1) == 70);
@@ -344,7 +344,9 @@ public final class AaTurnsTest {
         byte[] bad = { 0x12, (byte) 0xfa, (byte) 0xff, (byte) 0xff, (byte) 0xff, 0x0f };
         check("a length past the end ends the read: " + AaDump.varint(bad, 1, -7), AaDump.varint(bad, 1, -7) == -7 && AaDump.maneuverType(bad) == -1);
         roadLine();
+        previewTest();
         noArHud();
+        cretaExit();
         trapBar();
         lanes();
         highwayLanes();
@@ -354,6 +356,7 @@ public final class AaTurnsTest {
         awayFromTurn();
         endOfGuidance();
         hudNextTurn();
+        upcomingCards();
         laneSideStreets();
         stepIdentity();
         System.exit(fail);
@@ -407,8 +410,8 @@ public final class AaTurnsTest {
         t.nextTurn("Khanapur Rd", RIGHT, RB_BOTH, -1, 0);
         t.nextTurnDistance(80, 8, 80, METERS);
         String got = c.calls.toString();
-        check("44 as ENTER_AND_EXIT with no angle: still the roundabout, not straight (65): " + got,
-                !got.contains("tbt 65 ") && (got.contains("tbt 192 ") || got.contains("tbt 33 ")));
+        check("44 as ENTER_AND_EXIT: leave left: " + got,
+                got.contains("tbt 20 0 0.0 "));
         c.calls.clear();
         t.nextTurn(Dumps.step(33, "Ring Rd"), 0, 33, 0, 0);
         t.nextTurn("Ring Rd", RIGHT, RB_BOTH, -1, 0);
@@ -502,6 +505,39 @@ public final class AaTurnsTest {
         if (withSpeed) t.car = side();
         t.status(1);
         return t;
+    }
+
+    static void cretaExit() {
+        Car.unit = Car.DISTANCE_KM;
+        c = new Cluster();
+        AaTurns t = own(new Handler(), false);
+        String prefix = "123456789012345678";
+        String road = prefix + " long road name for the far card";
+        t.nextTurn("Before", 2, 6, -1, 0);
+        t.nextTurnDistance(300, 30, 300, 1);
+        String got = calls();
+        check("previous U-turn: " + got, got.contains("hud f201490000"));
+        t.nextTurn(Dumps.step(33, road), 0, 33, 0, 0);
+        t.nextTurn(road, 2, 13, 45, 1);
+        t.nextTurnDistance(650, 60, 650, 1);
+        t.nextTurnDistance(300, 30, 300, 1);
+        got = calls();
+        check("Creta approach: " + got, got.contains("hud f201c80000" + utf16(prefix))
+                && !got.contains(utf16(prefix + " ")) && got.contains("tbt 33 0 225.0 "));
+        t.nextTurn(Dumps.step(44, road), 0, 33, 0, 0);
+        t.nextTurn(road, 2, 13, -1, -1);
+        t.nextTurnDistance(50, 5, 50, 1);
+        got = calls();
+        check("Creta exit: " + got, got.contains("tbt 20 0 0.0 "));
+        String right = prefix.substring(1) + "\ud83d\ude97" + road;
+        t.nextTurn(Dumps.step(8, right), 0, 33, 0, 0);
+        t.nextTurn(right, 2, 4, -1, -1);
+        t.nextTurnDistance(90000, 4000, 90, 2);
+        t.nextTurnDistance(100, 10, 100, 1);
+        got = calls();
+        check("Creta right, complete UTF-16: " + got, got.contains("hud f201430000" + utf16(prefix.substring(1)) + ",")
+                && got.contains("tbt 13 ") && got.contains("90.0 "));
+        Car.unit = Car.DISTANCE_MILES;
     }
 
     static String calls() {
@@ -970,11 +1006,11 @@ public final class AaTurnsTest {
         t.nextTurn("Oak Ave", LEFT, TURN, -1, 0);
         t.nextTurnDistance(900, 45, 900, METERS);
         String g = calls();
-        check("lanes 900 m out at 72 km/h: held back (they show from 25 s ahead: 500 m): " + g, !g.contains("lanes") && !g.contains("remain"));
+        check("Maps lanes immediately at 900 m: " + g, g.endsWith("lanes " + frame + ", remain 900 0 0 0]"));
         t.nextTurnDistance(520, 26, 520, METERS);
         g = calls();
         check("500 m (Maps' step): the lanes with the turn's distance beside them: " + g,
-                g.endsWith("lanes " + frame + ", remain 500 0 0 0]"));
+                g.contains("remain 500 0 0 0") && !g.contains("lanes "));
         t.nextTurnDistance(451, 23, 451, METERS);
         g = calls();
         check("450 m: the distance beside them follows, the lanes aren't resent: " + g, g.contains("remain 450 0 0 0") && !g.contains("lanes"));
@@ -990,15 +1026,19 @@ public final class AaTurnsTest {
         kmh = 72f;
         h.advance(2000);
         t.nextTurn("Elm St", RIGHT, TURN, -1, 0);
-        t.nextTurnDistance(1500, 80, 1500, METERS);
+        t.nextTurnDistance(2500, 80, 2500, METERS);
         t.nextTurn(Dumps.step(8, "Elm St", new int[] { S, 0 }, new int[] { R, 1 }), 0, 33, 0, 0);
         t.nextTurn("Elm St", RIGHT, TURN, -1, 0);
+        check("distant lanes held back", !calls().contains("lanes f102"));
         t.nextTurnDistance(1200, 60, 1200, METERS);
         g = calls();
-        check("lanes 1.2 km out (km): never, whatever the speed: " + g, !g.contains("lanes f102"));
+        check("Maps lanes at 1.2 km: " + g, g.contains("lanes f102") && g.contains("remain 1 1 2 0"));
+        t.nextTurnDistance(1000, 50, 1000, AaTurns.KILOMETERS_P1);
+        g = calls();
+        check("one km updates without repeating lanes: " + g, !g.contains("lanes ") && g.contains("remain 1 1 0 0"));
         t.nextTurnDistance(300, 15, 300, METERS);
         g = calls();
-        check("300 m: on, 300 beside them: " + g, g.contains("lanes f102") && g.contains("remain 300 0 0 0"));
+        check("300 m: still on, 300 beside them: " + g, !g.contains("lanes f102") && g.contains("remain 300 0 0 0"));
         t.status(2);
         g = calls();
         check("guidance over: the strip and the distance beside it cleared: " + g, g.contains("lanes f1,") && g.contains("remain 65535 15 15 0"));
@@ -1117,7 +1157,227 @@ public final class AaTurnsTest {
         Car.unit = Car.DISTANCE_MILES;
     }
 
+    static String keepMessage(int type, String label) {
+        return Dumps.hex("S", Dumps.lfield(1, Dumps.lfield(1, Dumps.vfield(1, type)),
+                Dumps.text(2, "NH 48 NH 67"), Dumps.text(4, label)));
+    }
+
+    static String circleDump(String cue) {
+        return Dumps.hex("S", Dumps.lfield(1, Dumps.lfield(1, Dumps.vfield(1, 33),
+                Dumps.vfield(2, 2), Dumps.vfield(3, 225)), Dumps.text(2, "NH 48"), Dumps.text(4, cue)));
+    }
+
+    static String chargeDump(int type, int watts, boolean later) {
+        return chargeDump(type, watts, later, "");
+    }
+
+    static String chargeDump(int type, int watts, boolean later, String cue) {
+        return chargeDump(type, watts, later, cue, -1);
+    }
+
+    static String chargeDump(int type, int watts, boolean later, String cue, long seconds) {
+        return chargeDump(type, watts, later, cue, seconds, -1);
+    }
+    static String chargeDump(int type, int watts, boolean later, String cue, long seconds, int wh) {
+        byte[] step = Dumps.lfield(1, Dumps.lfield(1, Dumps.vfield(1, type)), Dumps.text(2, "Gate"), Dumps.text(4, cue));
+        byte[] name = Dumps.lfield(1, new byte[] { 78, 72, 45, 52 });
+        byte[] station = Dumps.lfield(2, name, Dumps.lfield(2, Dumps.vfield(1, wh), Dumps.vfield(2, watts), Dumps.vfield(3, seconds)));
+        byte[] ordinary = Dumps.lfield(2, name);
+        byte[] data = new byte[step.length + ordinary.length + station.length];
+        byte[] first = later ? ordinary : station, second = later ? station : ordinary;
+        System.arraycopy(step, 0, data, 0, step.length);
+        System.arraycopy(first, 0, data, step.length, first.length);
+        System.arraycopy(second, 0, data, step.length + first.length, second.length);
+        return Dumps.hex("S", data);
+    }
+
+    static void chargeStops() {
+        c = new Cluster();
+        AaTurns t = own(new Handler(), true);
+        t.nextTurn(chargeDump(4, 60000, false), 0, 33, 0, 0);
+        t.nextTurn("NH-4", 0, 32, 0, 1);
+        check("next charger with rated kW", c.calls.contains("dest 0 [Charge 60kW - NH-4]"));
+        t.nextTurn("Gate", 2, 3, -1, -1);
+        check("charger does not replace a turn", "Gate".equals(t.cardRoad()) && t.displayType == 147);
+        t.nextTurn(chargeDump(41, 60000, false), 0, 33, 0, 0);
+        t.nextTurn("Gate", 1, 19, -1, -1);
+        t.nextTurnDistance(180, 20, 180, 1);
+        check("station label with left flag", t.displayType == 114 && c.calls.contains("road [Charge 60kW - Gate]"));
+        c.calls.clear();
+        t.nextTurn(chargeDump(41, 60000, true), 0, 33, 0, 0);
+        t.nextTurn("Gate", 1, 19, -1, -1);
+        check("later station does not mark the first stop", "Gate".equals(t.cardRoad())
+                && c.calls.contains("dest 0 [NH-4]"));
+        t.nextTurn(chargeDump(41, -1, false), 0, 33, 0, 0);
+        check("unknown power has no invented rating", "Charge - Gate".equals(t.cardRoad()));
+        t.nextTurn(chargeDump(41, 60000, false, "Power Station NH-4"), 0, 33, 0, 0);
+        check("page two prefers the named charger", c.calls.contains("dest 0 [Power Station - Charge 60kW]"));
+        c.calls.clear();
+        t.nextTurn(chargeDump(41, 60000, false, "Power Station NH-4"), 0, 33, 0, 0);
+        check("no repeated page two update", !c.calls.toString().contains("dest 0"));
+        t.nextTurn(chargeDump(41, 60000, true, "Cafe NH-4"), 0, 33, 0, 0);
+        check("ordinary arrival at same address", "Cafe".equals(t.destinationText()));
+        check("unmatched or ambiguous cues", AaTurns.placeName("NH-4", "NH-4") == null
+                && AaTurns.placeName("Cafe NH-40", "NH-4") == null && AaTurns.placeName("Turn left NH-4", "NH-4") == null);
+        t.nextTurn(chargeDump(4, 60000, false, "Gate", 892), 0, 33, 0, 0);
+        check("page two charge time", "Charge 60kW 15min - NH-4".equals(t.destinationText()));
+        c.calls.clear();
+        t.nextTurn(chargeDump(4, 60000, false, "Gate", 898), 0, 33, 0, 0);
+        check("same minute is quiet", !c.calls.toString().contains("dest 0"));
+        t.nextTurn(chargeDump(39, 60000, false, "Tata Power Charging Station NH-4", 1149), 0, 33, 0, 0);
+        t.nextTurn("Tata Power Charging Station NH-4", 3, 19, -1, -1);
+        check("arrival rate and minutes", "Tata Power - 60kW 19min".equals(t.destinationText())
+                && "Charge 60kW 19min".equals(t.cardRoad()));
+        t.stopPlace = "Tata Power South Lake View Service Plaza Charging Station";
+        check("long station retains minutes", "Tata Power South Lake 19min".equals(t.destinationText()));
+        t.nextTurn(chargeDump(4, 60000, true, "Gate", 892), 0, 33, 0, 0);
+        check("later leg time is ignored", t.plannedTime == null && "NH-4".equals(t.destinationText()));
+        for (long bad : new long[] {0, -1, 86401, 4294968196L}) {
+            t.nextTurn(chargeDump(4, 60000, false, "Gate", bad), 0, 33, 0, 0);
+            check("ignore invalid planned seconds " + bad, t.plannedTime == null);
+        }
+        check("distinct cluster budgets", "North Avenue Railway Station".equals(RoadLine.page("North Avenue Railway Station"))
+                && RoadLine.card("North Avenue Railway Station").equals("North Ave Railway"));
+        check("stock list name uses 40 bytes", "Lake View South Road".equals(
+                RoadLine.listName("Lake View South Road")));
+        check("stock list name avoids split word", "Lake View South Rd".equals(
+                RoadLine.listName("Lake View South Road West")));
+        check("long town pair", "H-Ranebennur Rd".equals(RoadLine.card("Honnalli-Ranebennur Rd")));
+        check("toward kept useful", "To Independence Rd".equals(RoadLine.card("toward Independence Rd")));
+        check("whole route shield", "Exit 2 - NH 48".equals(RoadLine.card("Exit 2 - Stay on NH 48")));
+        check("wide capitals measured", !RoadLine.fits("WWWWWWWWWWWWWW", RoadLine.CARD));
+        check("smart punctuation", "Joe's - NH 48".equals(RoadLine.card("Joe’s – NH 48")));
+        t.nextTurn("Elsewhere", 0, 32, 0, 1);
+        check("destination mismatch", "Elsewhere".equals(t.destinationText()));
+        t.reroute();
+        check("rerouting clears station", t.chargeLabel == null);
+        t.status(2);
+        check("no stale charge at stop", t.stopAddress == null && t.chargeLabel == null);
+    }
+
+    static void numberedCircle() {
+        chargeStops();
+        c = new Cluster();
+        AaTurns early = own(new Handler(), true);
+        early.chargePlan = true;
+        for (int target : new int[]{27613,28086}) {
+            String e = Dumps.hex("E", Dumps.lfield(1, Dumps.lfield(5,
+                    Dumps.lfield(1, Dumps.vfield(2,10740)), Dumps.lfield(2, Dumps.vfield(1,target))),
+                    Dumps.lfield(5,Dumps.lfield(1,Dumps.vfield(2,14220)))));
+            early.nextTurn(e,0,33,-1,-1);
+            early.handler.advance(10);
+            early.nextTurn(chargeDump(4,90000,false,"Gate",target==27613?1139:1179,target),0,33,0,0);
+            early.nextTurn("NH-4",0,32,0,1);
+            check("early forecast pairs with exact target "+target,
+                  early.destinationText().equals("NH-4 23% to "+(target==27613?59:60)+"%"));
+        }
+        early.handler.advance(89990);
+        check("age counted from early packet", !early.destinationText().contains("23%"));
+        for (int delay : new int[]{10,2001}) {
+            early.reroute();
+            early.nextTurn(Dumps.hex("E", Dumps.lfield(1, Dumps.lfield(5,
+                    Dumps.lfield(1, Dumps.vfield(2,10740)), Dumps.lfield(2, Dumps.vfield(1,27613))))),0,33,-1,-1);
+            early.handler.advance(delay);
+            early.nextTurn(chargeDump(4,90000,false,"Gate",1139,delay==10?28086:27613),0,33,0,0);
+            early.nextTurn("NH-4",0,32,0,1);
+            check("mismatched or old forecast rejected "+delay,!early.destinationText().contains("23%"));
+        }
+        for (boolean standard : new boolean[] {true, false}) {
+            c = new Cluster();
+            AaTurns t = own(new Handler(), true);
+            t.chargePlan = true;
+            t.standardTurns = standard;
+            t.nextTurn(chargeDump(4,60000,false,"Gate",892,36480),0,33,0,0);
+            t.nextTurn("NH-4",0,32,0,1);
+            t.nextTurn("Gate",2,3,-1,-1);
+            check("actual destination fits photo 2", "Shiggaon 28% to 67%".equals(AaTurns.chargeLine("Shiggaon Charging Station","28% to 67%")));
+            check("keep whole percentages", AaTurns.chargeLine("VeryLongPlaceName", "100% to 100%").equals("100% to 100%"));
+            check("name, target, minutes", "NH-4 To 77% 15m".equals(t.destinationText()));
+            String energy = Dumps.hex("E", Dumps.lfield(1, Dumps.lfield(5,
+                    Dumps.lfield(1, Dumps.vfield(2,10740)), Dumps.lfield(2, Dumps.vfield(1,36480)))));
+            t.nextTurn(energy,0,33,-1,-1);
+            check("GAL6 next stop and target", "NH-4 23% to 77%".equals(t.destinationText()));
+            t.handler.advance(90001);
+            check("forecast expiry preserves plan", "NH-4 To 77% 15m".equals(t.destinationText()));
+            t.nextTurn(energy,0,33,-1,-1);
+            t.nextTurn("E 602 0a00",0,33,-1,-1);
+            check("truncation drops arrival only", "NH-4 To 77% 15m".equals(t.destinationText()));
+            t.nextTurn(energy,0,33,-1,-1);
+            t.nextTurn("E 2 0a00",0,33,-1,-1);
+            check("clear drops arrival", !t.destinationText().contains("23%"));
+            t.nextTurn(energy,0,33,-1,-1);
+            t.nextTurn("New route",0,32,0,1);
+            check("different route keeps its name", "New route".equals(t.destinationText()));
+            t.nextTurn("NH-4",0,32,0,1);
+            check("leave current turn alone", "Gate".equals(t.cardRoad()));
+            t.nextTurn(chargeDump(39,60000,false,"Tata Power NH-4",892,36480),0,33,0,0);
+            t.nextTurn("Tata Power NH-4",3,19,-1,-1);
+            check("arrival target", "To 77% 15min".equals(t.cardRoad()));
+            t.reroute();
+            check("reroute clears departure", t.leave == null);
+            t.nextTurn(chargeDump(4,60000,true,"Gate",892,36480),0,33,0,0);
+            check("later stop ignored", t.leave == null);
+            t.nextTurn(chargeDump(4,60000,false,"Gate",892,50000),0,33,0,0);
+            check("invalid energy ignored", t.leave == null);
+            t.nextTurn(chargeDump(4,400000,false,"Gate",-1,0),0,33,0,0);
+            check("placeholder station ignored", t.chargeLabel == null);
+        }
+        c = new Cluster();
+        AaTurns t = own(new Handler(), true);
+        t.nextTurn(circleDump("Stay on NH 48"), 0, 33, 0, 0);
+        t.nextTurn("Stay on NH 48", 2, 13, 225, 2);
+        t.nextTurnDistance(1100, 50, 1100, 3);
+        int id = t.turnId;
+        check("compact exit and road", c.calls.contains("road [Exit 2 - NH 48]")
+                && c.calls.toString().contains(utf16("Exit 2 - NH 48")));
+        c.calls.clear();
+        t.nextTurn(circleDump("NH 48"), 0, 33, 0, 0);
+        t.nextTurn("NH 48", 2, 13, 225, 2);
+        t.nextTurnDistance(1050, 48, 1050, 3);
+        check("circle cue refresh keeps clockwise icon", t.turnId == id && t.displayType == 193);
+        check("same visible road is not resent, raw name updated", !c.calls.toString().contains("road [")
+                && "NH 48".equals(t.road) && "Exit 2 - NH 48".equals(t.hudRoad));
+        String explicit = "At the roundabout, take the 2nd exit";
+        t.nextTurn(circleDump(explicit), 0, 33, 0, 0);
+        t.nextTurn(explicit, 2, 13, 225, 2);
+        check("no duplicate exit", "Take the 2nd exit".equals(t.cardRoad()));
+        t.nextTurn(Dumps.step(44, "Leave"), 0, 33, 0, 0);
+        t.nextTurn("Leave", 2, 13, -1, -1);
+        check("no old number on departure", "Leave".equals(t.cardRoad()));
+        t.nextTurn(circleDump("NH 48"), 0, 33, 0, 0);
+        t.nextTurn("NH 48", 2, 13, 225, 3);
+        check("disagreement keeps original label", "NH 48".equals(t.cardRoad()));
+        t.nextTurn("NH 48", 2, 13, 180, 2);
+        check("wrong angle keeps original label", "NH 48".equals(t.cardRoad()));
+        t.status(2);
+        check("route reset clears exit", t.circleExit == -1 && t.circleAngle == -1);
+    }
+
+    static void keepRefresh() {
+        numberedCircle();
+        for (int side : new int[] {1, 2}) {
+            Handler h = new Handler();
+            AaTurns t = own(h, true);
+            String name = "NH 48 NH 67";
+            t.nextTurn(keepMessage(side + 2, "Stay on NH 48"), 0, 33, 0, 0);
+            t.nextTurn("Stay on NH 48", side, 3, -1, -1);
+            t.nextTurnDistance(4915, 202, 4900, 3);
+            int id = t.turnId;
+            t.nextTurn(keepMessage(side + 2, name), 0, 33, 0, 0);
+            t.nextTurn(name, side, 3, -1, -1);
+            t.nextTurnDistance(4900, 201, 4900, 3);
+            check("09:58:33 same keep, new label " + side, t.turnId == id && name.equals(t.road)
+                    && t.displayType == (side == 2 ? 147 : 149));
+            t.nextTurn(keepMessage(side + 2, "Other"), 0, 33, 0, 0);
+            h.advance(750);
+            t.nextTurn("Other", side, 3, -1, -1);
+            check("expired cue cannot preserve keep", t.turnId != id && t.stepType == -1);
+            t.status(2);
+        }
+    }
+
     static void missingStep() {
+        keepRefresh();
         Handler h = new Handler();
         Cluster cluster = new Cluster();
         AaTurns t = new AaTurns(new android.content.Context(), cluster, h);
@@ -1183,7 +1443,33 @@ public final class AaTurnsTest {
      */
     static void clusterIcons() {
         missingStep();
+        AaTurns road = new AaTurns(new android.content.Context(), new Cluster(), new Handler());
+        for (String name : new String[] {"NH 48", "NH748AA", "sh-26", "Stay on NH169", "Stay on NH 48", "SH 148", "NH 48 / NH 67", "NH 48 NH 67"}) {
+            road.road = road.aheadName[0] = name;
+            road.aheadEv[0] = AaTurns.STRAIGHT;
+            road.setTurnType(AaTurns.STRAIGHT, 3);
+            check("highway straight " + name, road.displayType == 172 && road.direction == 0 && road.ahead(0) == 172);
+            road.aheadEv[0] = AaTurns.NAME_CHANGE;
+            road.aheadSide[0] = 3;
+            road.setTurnType(AaTurns.NAME_CHANGE, 3);
+            check("highway name " + name, road.displayType == 172 && road.ahead(0) == 172);
+            road.aheadSide[0] = AaTurns.RIGHT;
+            road.setTurnType(AaTurns.NAME_CHANGE, AaTurns.RIGHT);
+            check("direction wins " + name, road.displayType == 67 && road.ahead(0) == 67);
+        }
+        for (String name : new String[] {null, "", "NH", "SH Road", "NH 48 Service Road", "toward NH 48", "Stay on NH 48 Service Rd", "Stay on NH", "Toll Plaza", "Flyover"})
+            check("ordinary straight " + name, AaTurns.straightCard(name) == 65);
+        road.stepType = AaDump.DEPART;
+        road.setTurnType(AaTurns.STRAIGHT, 3);
+        check("head step stays plain", road.displayType == 65);
         final int RIGHT = 2, LEFT = 1, METERS = 1;
+        card("09:08 slight ramp right", AaTurns.SLIGHT_TURN, RIGHT, 14, "173 30");
+        card("12:13 slight exit left", AaTurns.SLIGHT_TURN, LEFT, 21, "174 330");
+        card("normal ramp left", AaTurns.TURN, LEFT, 15, "174 330");
+        card("normal exit right", AaTurns.TURN, RIGHT, 24, "173 30");
+        card("wrong side ramp ignored", AaTurns.SLIGHT_TURN, LEFT, 14, "71 330");
+        card("wrong side keep ignored", AaTurns.SLIGHT_TURN, RIGHT, 3, "66 30");
+        card("wrong shape ramp ignored", AaTurns.TURN, RIGHT, 14, "67 90");
         card("fork right: the Y, right (144)", AaTurns.FORK, RIGHT, 26, "144 0");
         card("fork left: the Y, left (145)", AaTurns.FORK, LEFT, 25, "145 0");
         card("fork with no side: 172", AaTurns.FORK, 3, -1, "172 0");
@@ -1200,12 +1486,12 @@ public final class AaTurnsTest {
         card("a slight turn with no dump: 71, as before", AaTurns.SLIGHT_TURN, LEFT, -1, "71 330");
         card("merge right: the S-curve onto the road on the right (81)", AaTurns.MERGE, RIGHT, 28, "81 30");
         card("merge left: 82", AaTurns.MERGE, LEFT, 27, "82 330");
-        card("merge with no side: straight", AaTurns.MERGE, 3, 29, "65 0");
+        card("merge with no side: road", AaTurns.MERGE, 3, 29, "172 0");
         card("train ferry: 176, as the boat", AaTurns.FERRY_TRAIN, 0, -1, "176 0");
-        check("turns ahead: fork right 144, left 145; exit left 174; merge right 81, none 65",
+        check("turns ahead: fork right 144, left 145; exit left 174; merge right 81, none 172",
                 AaTurns.aheadType(AaTurns.FORK, RIGHT, -1) == 144 && AaTurns.aheadType(AaTurns.FORK, LEFT, -1) == 145
                         && AaTurns.aheadType(AaTurns.OFF_RAMP, LEFT, -1) == 174 && AaTurns.aheadType(AaTurns.MERGE, RIGHT, -1) == 81
-                        && AaTurns.aheadType(AaTurns.MERGE, 0, -1) == 65);
+                        && AaTurns.aheadType(AaTurns.MERGE, 0, -1) == 172);
 
         // the near view of a keep (no AR HUD): TURN at 45 with the road going on (5), not a bare arrow
         Car.unit = Car.DISTANCE_KM;
@@ -1518,5 +1804,100 @@ public final class AaTurnsTest {
         expect("a new turn: the old next turn goes from the HUD list",
                 "tbt 70 65535 270.0 1.2 0 0 1 32 0", "hud f201460000" + utf16("Oak Ave"), "2c 1 2 1 0 0 0 0 0 0");
         Car.unit = Car.DISTANCE_MILES;
+    }
+
+    private static String withFollowingStep(int second) {
+        byte[] a = Dumps.lfield(1, Dumps.lfield(1, Dumps.vfield(1, 7)), Dumps.text(2, "Main St"));
+        byte[] b = Dumps.lfield(1, Dumps.lfield(1, Dumps.vfield(1, second)), Dumps.text(2, "Oak Ave"));
+        byte[] both = java.util.Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, both, a.length, b.length);
+        return Dumps.hex("S", both);
+    }
+
+    private static void upcomingCards() {
+        Cluster cluster = new Cluster();
+        AaTurns a = new AaTurns(new android.content.Context(), cluster, new Handler());
+        a.arHud = false;
+        a.previewTurns = true;
+        a.status(1);
+        Car.unit = Car.DISTANCE_KM;
+        a.nextTurn(withFollowingStep(4), 0, 33, 0, 0);
+        a.nextTurn("Main St", AaTurns.LEFT, AaTurns.TURN, 270, 0);
+        a.nextTurnDistance(80, 8, 80, AaTurns.METERS);
+        check("second exact icon before distance, no made-up list",
+                cluster.calls.contains("hud f202469300" + utf16("Main St"))
+                && !cluster.calls.toString().contains("list {"));
+        a.nextTurn(Dumps.step(7, "Main St"), 0, 33, 0, 0);
+        check("missing second step clears icon without a zero-count event", a.hudNext == 0);
+        a.nextTurn(withFollowingStep(4), 0, 33, 0, 0);
+        cluster.calls.clear();
+        a.nextTurn("Oak Ave", AaTurns.RIGHT, 64, 30, AaTurns.SLIGHT_TURN);
+        a.nextTurnDistance(120, 12, 120, 0x201);
+        a.nextTurn(null, 0, 67, 0, 1);
+        check("matching keep on both cards, native distance and icon",
+                cluster.calls.contains("list {1 147 30 [Oak Ave] [0] 120.0 0}")
+                && cluster.calls.contains("hud f202469300" + utf16("Main St"))
+                && a.hudType == 70 && a.hudNext == 147);
+        check("upcoming diagnostic has no road name", android.util.Log.last.contains("paired=1 firstIcon=147")
+                && !android.util.Log.last.contains("Oak"));
+        a.nextTurn(null, 0, 67, 0, 0);
+        check("empty native batch withdraws the HUD second icon", a.hudNext == 0 && !a.hudFresh
+                && cluster.calls.contains("hud f201460000" + utf16("Main St")));
+        cluster.calls.clear();
+        a.nextTurnDistance(30, 0, 30, 0x201);
+        a.nextTurn("Other", AaTurns.LEFT, 65, 270, AaTurns.TURN);
+        a.nextTurnDistance(40, 0, 40, 0x601);
+        a.nextTurn(null, 0, 67, 0, 2);
+        check("orphan distance and missing first slot do not promote second", cluster.calls.isEmpty());
+        a.nextTurn("Road", AaTurns.RIGHT, 64, 90, AaTurns.TURN);
+        a.nextTurnDistance(-1, 0, 0, 0x201);
+        a.nextTurn(null, 0, 67, 0, 1);
+        check("unknown distance never becomes zero", cluster.calls.isEmpty());
+        a.nextTurn(withFollowingStep(23), 0, 33, 0, 0);
+        a.nextTurn("Oak Ave", AaTurns.LEFT, 64, 270, AaTurns.TURN);
+        a.nextTurnDistance(1500, 120, 1500, 0x201);
+        a.nextTurn(null, 0, 67, 0, 1);
+        check("exact left ramp and distance, current left unchanged",
+                cluster.calls.contains("list {1 174 270 [Oak Ave] [0] 1.5 1}")
+                && a.hudType == 70 && a.hudNext == 174);
+        a.nextTurn(Dumps.step(7, "Main St"), 0, 33, 0, 0);
+        check("same turn without the second step clears it", a.hudNext == 0 && !a.hudFresh);
+        a.nextTurn(withFollowingStep(4), 0, 33, 0, 0);
+        a.nextTurn("Oak Ave", AaTurns.LEFT, 64, 330, AaTurns.SLIGHT_TURN);
+        a.nextTurnDistance(200, 20, 200, 0x201);
+        a.nextTurn(null, 0, 67, 0, 1);
+        check("conflicting sides never promote slight left to keep right", a.hudNext == 71);
+        a.reroute();
+        check("rerouting drops the second icon", a.hudNext == 0 && !a.hudFresh);
+        Car.unit = Car.DISTANCE_MILES;
+    }
+
+    static void previewTest() {
+        final int LEFT = AaTurns.LEFT, RIGHT = AaTurns.RIGHT, METERS = AaTurns.METERS;
+        Cluster cluster = new Cluster();
+        AaTurns a = new AaTurns(new android.content.Context(), cluster, new Handler());
+        a.previewTurns = true;
+        a.arHud = false;
+        a.nextTurn("NH 44", LEFT, 4, 90, 0);
+        a.nextTurn("Side Rd", RIGHT, 64, 90, 4);
+        a.nextTurnDistance(120, 0, 120, METERS | 0x200);
+        a.nextTurn(null, 0, 67, 0, 1);
+        check("next right visible", "NH 44 then Right".equals(a.roadLine.line()));
+        check("keep the highway number and qualifier", "NH 44 Expressway".equals(a.withPreview("National Highway 44 Expressway")));
+        check("standard abbreviation makes room for the cue", "Lake Rd then Right".equals(a.withPreview("Lake Road")));
+        check("a preview cannot drop the current identifier", "Ring Road NH 48".equals(a.withPreview("Ring Road NH 48")));
+        check("state highway number with suffix", "SH 23A then Right".equals(a.withPreview("State Highway 23A")));
+        check("long road within cluster budget", RoadLine.fits(a.withPreview("National Highway 44 Expressway"), 18));
+        a.nextTurn(null, 0, 67, 0, 0);
+        check("empty list clears preview", "NH 44".equals(a.roadLine.line()));
+        a.nextTurn("Side Rd", LEFT, 64, 90, 4);
+        a.nextTurnDistance(301, 0, 301, METERS | 0x200);
+        a.nextTurn(null, 0, 67, 0, 1);
+        check("no distant preview", "NH 44".equals(a.roadLine.line()));
+        a.nextTurn("Side Rd", LEFT, 64, 90, 4);
+        a.nextTurnDistance(100, 0, 100, METERS | 0x200);
+        a.nextTurn(null, 0, 67, 0, 1);
+        a.reroute();
+        check("reroute restores current road", "NH 44".equals(a.roadLine.line()));
     }
 }

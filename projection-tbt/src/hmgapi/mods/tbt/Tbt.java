@@ -22,6 +22,7 @@ public final class Tbt extends ModEntry {
     /** HMG-API's resolved relocatable recipes (AaTbtSupport.SITES) */
     private final java.io.File sites;
     private Boolean aaTbtSupported;
+    private String aaDigest;
 
     public Tbt() {
         this(new java.io.File("/system/lib/libautoreceiver_infobank.so"), AaTbtSupport.SITES);
@@ -39,7 +40,11 @@ public final class Tbt extends ModEntry {
 
     /** a fixed recipe's build, or one HMG-API 2.0 resolved a relocatable recipe for (AaTbtSupport) */
     private boolean aaTbtSupported(ModContext mod) {
-        if (aaTbtSupported == null) aaTbtSupported = AaTbtSupport.supports(aaLibrary, sites, mod.id);
+        if (aaTbtSupported == null) {
+            aaDigest = AaTbtSupport.digest(aaLibrary);
+            aaTbtSupported = aaDigest != null && (AaTbtSupport.supportsDigest(aaDigest)
+                    || AaTbtSupport.resolved(sites, mod.id, aaDigest));
+        }
         return aaTbtSupported;
     }
 
@@ -111,9 +116,52 @@ public final class Tbt extends ModEntry {
                 if (Car.carPlayGuiding(app.context) || (aaGuidance && Car.androidAutoGuiding(app.context))) p.setResult(null);
             }
         };
+        // Observe only the shape of stock navigation output. Never retain names,
+        // coordinates or raw packets. Keep the phone arbitration decision first.
+        MethodHook cards = new MethodHook() {
+            String previousList, previousFrame;
+            boolean failed;
+            @Override protected void beforeHookedMethod(Param p) {
+                if (Car.carPlayGuiding(app.context) || (aaGuidance && Car.androidAutoGuiding(app.context))) {
+                    p.setResult(null);
+                    return;
+                }
+                if (failed || p.args.length != 1) return;
+                try {
+                    Object data = p.args[0];
+                    if (data instanceof byte[]) {
+                        byte[] frame = (byte[]) data;
+                        if (frame.length < 4 || (frame[0] & 255) != 242) return;
+                        int count = frame[1] & 255;
+                        String label = "F2 count=" + count + " first=" + (frame[2] & 255)
+                                + " next=" + (count > 1 ? frame[3] & 255 : 0);
+                        if (!label.equals(previousFrame)) mod.log("stock navigation " + label);
+                        previousFrame = label;
+                    } else if (data instanceof Object[]) {
+                        Object[] list = (Object[]) data;
+                        if (list.length < 1 || list.length > 3) return;
+                        String key = "cards=" + list.length;
+                        String distances = "";
+                        for (Object row : list) {
+                            if (row == null) return;
+                            key += " " + Points.get(null, "framework.TurnList.number", row)
+                                + "/" + Points.get(null, "framework.TurnList.type", row);
+                            distances += " " + Points.get(null, "framework.TurnList.distance", row)
+                                + "/" + Points.get(null, "framework.TurnList.unit", row);
+                        }
+                        if (!key.equals(previousList)) mod.log("stock navigation " + key + " distance/unit=" + distances);
+                        previousList = key;
+                    }
+                } catch (Throwable unavailable) {
+                    failed = true;
+                    mod.log("stock navigation list diagnostics unavailable");
+                }
+            }
+        };
         MethodHook turn = new MethodHook() {
             @Override
             protected void beforeHookedMethod(Param p) {
+                if (aaGuidance) NaviArrival.compass(app.context,p.args);
                 if (Car.carPlayGuiding(app.context) || (aaGuidance && Car.androidAutoGuiding(app.context))) {
                     p.setResult(null);
                     return;
@@ -121,7 +169,7 @@ public final class Tbt extends ModEntry {
                 if (NaviArrival.hold(p.args)) mod.log("navigation: its compass held back for the phone's arrival screen");
             }
         };
-        for (String m : NAVI_TBT) mod.hook(null, "framework.navigation_cluster." + m, "update_tbt_info".equals(m) ? turn : skip);
+        for (String m : NAVI_TBT) mod.hook(null, "framework.navigation_cluster." + m, "update_tbt_info".equals(m) ? turn : m.startsWith("update_tp_turn_list") ? cards : skip);
         TrapBar.install(mod, app.context);
         NaviArrival.install(mod, app.context);
         mod.log("navigation: turn-by-turn yields to " + (aaGuidance ? "Android Auto and CarPlay" : "CarPlay")
@@ -168,8 +216,19 @@ public final class Tbt extends ModEntry {
                     + " one HMG-API 2.0 has resolved for it), or it could not be read");
             return;
         }
-        // the AA library: protocol 1.6 and the turn-by-turn extras packed into its callbacks, in memory (file stays stock)
-        mod.nativePatch(app, "libautoreceiver_infobank.so");
+        // the AA library: Creta GAL 6.0 or legacy 1.6 and the turn-by-turn extras packed into its callbacks, in memory (file stays stock)
+        boolean modern = mod.settingBoolean("tbt_gal6", false)
+                && "48ee793af8b86052503b8c952b034731".equals(aaDigest);
+        mod.log("Android Auto requested profile " + (modern ? "6.0 on Creta 260902" : "1.6"));
+        if (modern) mod.nativePatch(app, "libautoreceiver_infobank.so");
+        else {
+            try {
+                mod.nativePatchExcept(app, "libautoreceiver_infobank.so", "recipes/creta-gal6.recipe");
+            } catch (NoSuchMethodError missing) {
+                mod.log("Android Auto: stock receiver retained. This runtime lacks profile selection.");
+                return;
+            }
+        }
         mod.hook(cl, "gpm.navigation_status.init", new MethodHook() {
             @Override
             protected void beforeHookedMethod(Param p) {
@@ -199,6 +258,8 @@ public final class Tbt extends ModEntry {
                                     hmgapi.hook.Cluster c = hmgapi.hook.Cluster.of(app.context);
                                     if (c == null) return;
                                     turns.put(receiver, t = new AaTurns(app.context, c, handler));
+                                    t.chargePlan = mod.settingBoolean("tbt_charge_plan", true);
+                                    t.previewTurns = mod.settingBoolean("tbt_preview", true);
                                     t.standardTurns = WirelessImport.bool(mod, "tbt_standard", false);
                                     StringBuilder hud = new StringBuilder();
                                     t.arHud = ArHud.present(app.context, hud);

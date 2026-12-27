@@ -17,10 +17,19 @@ public final class ModContext {
     public boolean settingBoolean(String key, boolean fallback) {
         return settings.containsKey(key) ? settings.get(key) : fallback;
     }
+    public boolean missingTraps;
     public java.lang.reflect.Member hook(ClassLoader cl, String point, MethodHook hook) {
+        if (missingTraps && point.startsWith("framework.NavigationCluster.updateTbtTrapInfo")) return null;
         hooks.put(point, hook);
+        if (point.startsWith("framework.NavigationCluster.updateTbtTrapInfo")) {
+            for (java.lang.reflect.Method m : FakeNavigationCluster.class.getDeclaredMethods())
+                if (point.equals("framework.NavigationCluster." + m.getName().replace("TBT","Tbt"))) return m;
+            throw new AssertionError(point);
+        }
         return null;
     }
+    public String excluded;
+    public void nativePatchExcept(LoadedApp app, String lib, String skip) { excluded = skip; natives.add(lib); }
     public void nativePatch(LoadedApp app, String library) { natives.add(library); }
     public void publish(String service, Object value) {}
     public Class<?> appPart(LoadedApp app, String name) {

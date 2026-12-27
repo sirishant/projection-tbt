@@ -10,10 +10,10 @@ import android.os.Parcel;
 import android.os.Parcelable;
 import android.os.SystemClock;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import hmgapi.hook.Car;
-import hmgapi.hook.Hooks;
 import hmgapi.hook.MethodHook;
 import hmgapi.hook.ModContext;
 import hmgapi.hook.Points;
@@ -31,15 +31,14 @@ import hmgapi.hook.Points;
  * - AaTurns and CpTurns send the level they show (BAR broadcast, CarLink.bar) when it
  *   changes and every 2 s while it's on.
  * - Each trap frame the navigation sends gets that level, everything else in it stays the
- *   car's (speed limit, unit, type, cameras).
+ *   car's, except the Creta empty-sign presentation below.
  * - When the level changes, the navigation's last frame goes out again with it. Before the
  *   navigation has sent one in this process, stock GPM's empty frame (no limit) goes out with
  *   the level.
  * - It fails safe: with no level for STALE_MS, or no phone guiding, the frames go through as
  *   the navigation sends them, and its last one goes out again as it was.
  *
- * HMG-API has no hook points for the two trap calls (README, "Hook points this mod is waiting
- * for"): they are hooked by name on the class of framework.navigation_cluster.update_tbt_info.
+ * Use the mapped callbacks when present. Missing callbacks stay with stock navigation.
  */
 final class TrapBar {
     static final String ACTION = "hmgapi.mods.tbt.BAR";
@@ -79,18 +78,68 @@ final class TrapBar {
         return o;
     }
 
+    private static boolean creta260902;
+    private static Field[] signFields;
+    private static final String[] FIELDS = {
+        "fixedSpeed","mobileSpeed","overSpeedAlarm","redlineSpeed","nonSpeed","warningZone",
+        "curveWarning","mergeWarning","tollGateCurrency","tollGate","displayTG","barGraphLevel",
+        "speedLimit","busSpeed","speedLimitType","speedLimitUnit","speedInfoType",
+        "warningZone2","warningZone3","warningZone4","displayCountry","cameraSafetyAlert"
+    };
+
+    // Only the observed no-information frame. The extended warning fields
+    // matter even with speedLimit=0. Unknown shapes and every alert pass through.
+    static boolean blank(int[] f) {
+        if (f == null || (f.length != 17 && f.length != 22)) return false;
+        for (int i=0; i<f.length; i++) {
+            if (i==BAR || (i==20 && f[i]==10)) continue;
+            if (f[i] != (i==2 || i==14 ? 3 : i==15 ? 1 : 0)) return false;
+        }
+        return true;
+    }
+    static int[] display(int[] f, boolean aa) {
+        if (!aa || !blank(f)) return f;
+        // Speed and sign metadata from stock GpmNaviTBTManager.updateTBTTrapInfo.
+        int[] copy=f.clone();
+        System.arraycopy(TRAP_CLEAR,12,copy,12,5);
+        return copy;
+    }
+
+    private static boolean showing(Context c) {
+        return creta260902 && c != null && Car.androidAutoGuiding(c);
+    }
+    // Resolve once on this build. A different frame layout keeps stock signs.
+    private static Field[] signFields(Class<?> cls) {
+        if (!creta260902) return null;
+        try {
+            Field[] fields = new Field[FIELDS.length];
+            for (int i=0; i<fields.length; i++) {
+                fields[i] = cls.getField(FIELDS[i]);
+                if (fields[i].getType() != int.class) return null;
+            }
+            return fields;
+        } catch (Exception unknown) { return null; }
+    }
+
+    private static Object displayInfo(Object info, int bar, Context c) throws Exception {
+        if (signFields != null && signFields[12].getInt(info) == 0) {
+            int[] values = new int[signFields.length];
+            for (int i=0; i<values.length; i++) values[i] = signFields[i].getInt(info);
+            if (blank(values) && showing(c)) {
+                Object result = copy(info, bar);
+                for (int i=12; i<=16; i++) signFields[i].setInt(result, TRAP_CLEAR[i]);
+                return result;
+            }
+        }
+        return bar >= 0 ? copy(info, bar) : info;
+    }
+
     /** In the car navigation: hooks its two trap calls, and listens for the level. */
     static void install(final ModContext mod, final Context context) {
-        Class<?> cls;
-        try {
-            cls = Points.method(null, "framework.navigation_cluster.update_tbt_info").getDeclaringClass();
-        } catch (Throwable t) {
-            mod.error("distance bar: no NavigationCluster, the bar stays empty", t);
-            return;
-        }
-        Object[] ints = new Object[TRAP_CLEAR.length + 1];
-        for (int i = 0; i < TRAP_CLEAR.length; i++) ints[i] = int.class;
-        ints[TRAP_CLEAR.length] = new MethodHook() {
+        creta260902 = context != null && "eng.vmadmin.20260902.195123".equals(android.os.Build.VERSION.INCREMENTAL)
+                && ("wp_daudioplus_su2iev_in".equals(android.os.Build.DEVICE)
+                    || "wp_daudioplus_hyundai_in".equals(android.os.Build.DEVICE));
+        MethodHook ints = new MethodHook() {
             @Override
             protected void beforeHookedMethod(Param p) {
                 try {
@@ -104,7 +153,10 @@ final class TrapBar {
                             lastInts = f;
                             lastInfo = null;
                         }
-                        if (!ours && active(level, levelAt, SystemClock.elapsedRealtime(), Car.phoneGuiding(context))) p.args[BAR] = level;
+                        if (!ours && blank(f) && showing(context)) {
+                            for (int i=12;i<=16;i++) p.args[i]=TRAP_CLEAR[i];
+                        }
+                        if (!ours && level > 0 && active(level, levelAt, SystemClock.elapsedRealtime(), Car.phoneGuiding(context))) p.args[BAR] = level;
                     }
                 } catch (Throwable t) {
                     mod.error("distance bar: trap frame", t);
@@ -112,35 +164,32 @@ final class TrapBar {
             }
         };
         try {
-            intsMethod = Hooks.findAndHookMethod(cls, "updateTBTTrapInfo", ints);
+            intsMethod = (Method) mod.hook(null, "framework.NavigationCluster.updateTbtTrapInfo", ints);
+            if (intsMethod == null) return;
         } catch (Throwable t) {
             mod.error("distance bar: no updateTBTTrapInfo, the bar stays empty", t);
             return;
         }
         try {
-            for (Method x : cls.getDeclaredMethods()) {
-                if ("updateTBTTrapInfoNew".equals(x.getName()) && x.getParameterTypes().length == 1) infoMethod = x;
-            }
-            if (infoMethod != null) {
-                Hooks.findAndHookMethod(cls, infoMethod.getName(), infoMethod.getParameterTypes()[0], new MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(Param p) {
-                        try {
-                            if (OURS.get() != null || !(p.args[0] instanceof Parcelable)) return;
-                            synchronized (TrapBar.class) {
-                                nc = p.thisObject;
-                                lastInfo = copy(p.args[0], -1);
-                                lastInts = null;
-                                if (active(level, levelAt, SystemClock.elapsedRealtime(), Car.phoneGuiding(context))) {
-                                    p.args[0] = copy(p.args[0], level);
-                                }
-                            }
-                        } catch (Throwable t) {
-                            mod.error("distance bar: trap object", t);
+            infoMethod = (Method) mod.hook(null, "framework.NavigationCluster.updateTbtTrapInfoNew", new MethodHook() {
+                @Override
+                protected void beforeHookedMethod(Param p) {
+                    try {
+                        if (OURS.get() != null || p.args == null || p.args.length != 1 || !(p.args[0] instanceof Parcelable)) return;
+                        synchronized (TrapBar.class) {
+                            nc = p.thisObject;
+                            lastInfo = copy(p.args[0], -1);
+                            lastInts = null;
+                            int bar = level > 0 && active(level, levelAt, SystemClock.elapsedRealtime(),
+                                    Car.phoneGuiding(context)) ? level : -1;
+                            p.args[0] = displayInfo(p.args[0], bar, context);
                         }
+                    } catch (Throwable t) {
+                        mod.error("distance bar: trap object", t);
                     }
-                });
-            }
+                }
+            });
+            if (infoMethod != null) signFields = signFields(infoMethod.getParameterTypes()[0]);
         } catch (Throwable t) {
             mod.error("distance bar: no updateTBTTrapInfoNew (only the int form)", t);
         }
@@ -212,9 +261,9 @@ final class TrapBar {
                 }
             }
             if (info != null && infoMethod != null) {
-                infoMethod.invoke(target, copy(info, bar));
+                infoMethod.invoke(target, displayInfo(info, bar, navContext));
             } else if (intsMethod != null) {
-                int[] o = withBar(f, bar);
+                int[] o = display(withBar(f, bar), blank(f) && showing(navContext));
                 Object[] a = new Object[o.length];
                 for (int i = 0; i < o.length; i++) a[i] = o[i];
                 intsMethod.invoke(target, a);

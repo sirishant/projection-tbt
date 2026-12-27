@@ -1,6 +1,8 @@
 # Phone Turn-by-Turn for HMG-API (CarPlay + Android Auto)
 
 **Creta Electric India 260902 · source for review**
+[Android Auto GAL 6.0 experiment and contributor tests](GAL6.md) · Opt in on the matching Creta receiver only. Use the companion runtime for rollback. This branch is for source review.
+
 
 The .10 build ran on the Creta with the lane and maneuver logging from [Open-HMG 16](https://github.com/Open-HMG/projection-tbt/pull/16). The .12 build adds the cluster cards from [Open-HMG 17](https://github.com/Open-HMG/projection-tbt/pull/17) and clears stale step data so a missing message cannot reuse the previous ramp’s turn type. The native site support comes from [Open-HMG 13](https://github.com/Open-HMG/projection-tbt/pull/13).
 

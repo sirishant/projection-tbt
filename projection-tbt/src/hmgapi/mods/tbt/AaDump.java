@@ -25,7 +25,11 @@ final class AaDump {
 
     /** the step's road text (field 2, its field 1), or null */
     static String road(byte[] step) {
-        byte[] r = step == null ? null : field(step, 2);
+        return stepText(step, 2);
+    }
+
+    static String stepText(byte[] step, int fieldNumber) {
+        byte[] r = step == null ? null : field(step, fieldNumber);
         byte[] t = r == null ? null : field(r, 1);
         if (t == null) return null;
         try {
@@ -156,6 +160,10 @@ final class AaDump {
 
     /** a varint field's value, or dflt when absent (proto3 leaves zero out) */
     static int varint(byte[] b, int want, int dflt) {
+        return (int) longField(b, want, dflt);
+    }
+
+    static long longField(byte[] b, int want, long dflt) {
         int i = 0;
         while (i < b.length) {
             long[] tag = readVarint(b, i);
@@ -165,7 +173,7 @@ final class AaDump {
             if (w == 0) {
                 long[] v = readVarint(b, i);
                 if (v == null) break;
-                if (f == want) return (int) v[0];
+                if (f == want) return v[0];
                 i = (int) v[1];
             } else if (w == 2) {
                 long[] n = readVarint(b, i);

@@ -4,5 +4,6 @@
 set -e
 cd "$(dirname "$0")"
 CP=$(mktemp -d); trap 'rm -rf "$CP"' EXIT
-javac --release 8 -Xlint:-options -nowarn -d "$CP" $(find stubs test -name '*.java') $(for f in AaTurns AaDump NearWindow CarSide LaneFrame EndScreen TrapLevel RoadLine LaneWindow; do echo ../../src/hmgapi/mods/tbt/$f.java; done)
-java -cp "$CP" hmgapi.mods.tbt.AaTurnsTest
+javac --release 8 -Xlint:-options -nowarn -d "$CP" $(find stubs test -name '*.java') $(for f in EnergyForecast AaTurns AaDump NearWindow CarSide LaneFrame EndScreen TrapLevel RoadLine LaneWindow; do echo ../../src/hmgapi/mods/tbt/$f.java; done)
+echo "47400 1" > "$CP/capacity_wh"
+java -Dtest.files="$CP" -cp "$CP" hmgapi.mods.tbt.AaTurnsTest

@@ -463,7 +463,7 @@ final class CpTurns {
             return;
         }
         int[] list = u.list == null ? null : u.list.clone();
-        if (u.state == 6) cluster.destinationName(0, u.destination);
+        if (u.state == 6) cluster.destinationName(0, standardTurns && !arHud ? RoadLine.page(u.destination) : u.destination);
         LinkedHashMap<Integer, Maneuver> m = maneuvers.get(id);
         if (list == null || list.length == 0) {
             waiting.remove(id);
@@ -560,6 +560,7 @@ final class CpTurns {
 
     /** the road line, only when it changes (RoadLine) */
     void sendRoad(String r) {
+        if (standardTurns && !arHud) r = RoadLine.card(r);
         if (roadLine.due(r, now())) cluster.crossroadName(roadLine.line());
     }
 
@@ -1093,6 +1094,7 @@ final class CpTurns {
                 if (y != null && y.distance > 0) next = aheadIcon(y.type, y.side, y.junction, y.exit, y.exitSent);
             }
         }
+        if (standardTurns && !arHud) road = RoadLine.card(road);
         if (hudType == type && hudNext == next && hudRoad != null && hudRoad.equals(road)) return;
         byte[] r;
         try {
@@ -1242,6 +1244,7 @@ final class CpTurns {
             t.traffic = 0;
             t.no = n + 1;
             t.name = x.afterRoad == null ? "" : x.afterRoad;
+            if (standardTurns && !arHud) t.name = RoadLine.listName(t.name);
             t.exitNumber = "";
             int d = x.distance;
             float f = d;

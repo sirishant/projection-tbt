@@ -2,6 +2,30 @@
   "version": 1,
   "settings": [
     {
+      "key": "tbt_gal6",
+      "type": "toggle",
+      "default": false,
+      "title": "Android Auto 6.0",
+      "apply": "restart",
+      "description": "Experimental on Creta 260902. Uses the built-in USB and wireless connections. Switch off and restart the head unit to return to Android Auto protocol 1.6 if projection or sound fails."
+    },
+    {
+      "key": "tbt_charge_plan",
+      "type": "toggle",
+      "default": true,
+      "title": "Show planned charging stops",
+      "apply": "restart",
+      "description": "Show Maps arrival and departure charge estimates and planned minutes for the next charger on the destination page. On arrival the turn card can show the same plan. Requires Android Auto and a learned battery capacity. No charge setting changes."
+    },
+    {
+      "key": "tbt_preview",
+      "type": "toggle",
+      "default": true,
+      "title": "Preview close turns",
+      "apply": "restart",
+      "description": "On Android Auto without an AR HUD, add the next instruction to the road line for turns up to 300 m apart when space permits. The large icon and distance always refer to the current turn."
+    },
+    {
       "key": "tbt",
       "type": "toggle",
       "default": true,

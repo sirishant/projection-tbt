@@ -1,2 +1,4 @@
 package android.content;
-public class Context {}
+public class Context {
+    public java.io.File getFilesDir() { return new java.io.File(System.getProperty("test.files")); }
+}

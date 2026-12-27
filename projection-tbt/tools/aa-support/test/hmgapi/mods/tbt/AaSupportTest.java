@@ -41,7 +41,22 @@ public final class AaSupportTest {
         Car.cpGuiding = cp;
         ModContext mod = enabled();
         new Tbt(library).appLoaded(mod, new LoadedApp(Tbt.NAVIGATION));
+        for (String id : new String[]{"framework.NavigationCluster.updateTbtTrapInfo",
+                "framework.NavigationCluster.updateTbtTrapInfoNew"}) {
+            MethodHook mapped = mod.hooks.remove(id);
+            check(mapped != null && !mapped.skipsOriginal(), "mapped change only " + id);
+        }
         check(mod.hooks.size() == Tbt.NAVI_TBT.length, "all navigation arbitration hooks remain");
+        MethodHook cards = mod.hooks.get("framework.navigation_cluster.update_tp_turn_list");
+        MethodHook frame = mod.hooks.get("framework.navigation_cluster.update_tp_turn_list_new");
+        int before = mod.logs.size();
+        for (int k = 0; k < 2; k++) {
+            cards.before(null, (Object)new Object[]{new int[]{1,70,90,0}, new int[]{2,67,140,0}});
+            frame.before(null, new byte[]{(byte)242,2,70,67,0,42});
+        }
+        check(mod.logs.size() == before + (skip ? 0 : 2), "stock list changes logged once only when stock is guiding");
+        if (!skip) check(mod.logs.toString().contains("cards=2 1/70 2/67 distance/unit= 90/0 140/0")
+                && mod.logs.toString().contains("F2 count=2 first=70 next=67"), "stock list compared with F2");
         for (MethodHook hook : mod.hooks.values()) {
             check(hook.skipsOriginal() == skip, "navigation yields only to available phone guidance");
         }
@@ -52,6 +67,17 @@ public final class AaSupportTest {
         Car.step = 105;
         ModContext mod = enabled();
         new Tbt(library).appLoaded(mod, new LoadedApp(Tbt.GPM));
+        check("recipes/creta-gal6.recipe".equals(mod.excluded), "default excludes GAL6");
+        ModContext optIn = enabled();
+        optIn.settings.put("tbt_gal6", true);
+        new Tbt(library).appLoaded(optIn, new LoadedApp(Tbt.GPM));
+        boolean creta = "48ee793af8b86052503b8c952b034731".equals(AaTbtSupport.digest(library));
+        check((optIn.excluded == null) == creta && optIn.natives.equals(mod.natives),
+                "only the matching library may use GAL6");
+        ModContext legacy = enabled();
+        legacy.settings.put("tbt_gal6", false);
+        new Tbt(library).appLoaded(legacy, new LoadedApp(Tbt.GPM));
+        check("recipes/creta-gal6.recipe".equals(legacy.excluded) && legacy.natives.equals(mod.natives), "rollback keeps the turn hooks and skips GAL6");
         check(mod.natives.equals(Arrays.asList("libautoreceiver_infobank.so")), "supported AA requests its native recipe once");
         check(mod.hooks.keySet().equals(new LinkedHashSet<String>(Arrays.asList(
                 "gpm.navigation_status.init",
@@ -181,6 +207,11 @@ public final class AaSupportTest {
             new Tbt(unknown, sites).appLoaded(gpm, new LoadedApp(Tbt.GPM));
             check(gpm.natives.contains("libautoreceiver_infobank.so") && !gpm.hooks.isEmpty(),
                     "resolved build: the native patch and the turn hooks go on");
+            ModContext requested = enabled();
+            requested.settings.put("tbt_gal6", true);
+            new Tbt(unknown, sites).appLoaded(requested, new LoadedApp(Tbt.GPM));
+            check("recipes/creta-gal6.recipe".equals(requested.excluded),
+                    "resolved turn support does not imply GAL6 compatibility");
             // the zygote noted the shipped recipes: a result for another version of them doesn't count
             File recipes = new File(extra, "recipes");
             recipes.mkdirs();
@@ -239,8 +270,8 @@ public final class AaSupportTest {
             WirelessImport.values = new java.util.LinkedHashMap<String, Boolean>();
             if (args.length > 0) {
                 File ceev = new File(args[0]);
-                check(ceev.isFile(), "private CEEV library exists");
-                check(AaTbtSupport.supports(ceev), "private CEEV library matches the allowlist");
+                check(ceev.isFile(), "local receiver library exists");
+                check(AaTbtSupport.supports(ceev), "local receiver library matches the allowlist");
                 supportedGpm(ceev);
             }
         } finally {
@@ -252,7 +283,7 @@ public final class AaSupportTest {
     }
 
     /** ArHud: the settings app's rule for the AR view value; no value yet counts as an AR HUD for now */
-    static void arHud() {
+    static void arHud() throws Throwable {
         int before = checks;
         for (int v : new int[] { 1, 2, 3, 4, 5, 6, 0x11, 0x12, 0x13, 0x14, 0x15 }) {
             check(ArHud.fromView(v) == Boolean.TRUE, "AR view " + v + ": an AR HUD");
@@ -272,15 +303,28 @@ public final class AaSupportTest {
         ArHud.reset();
         System.out.println("ok    AR HUD detection: " + (checks - before) + " checks");
         before = checks;
-        check(hmgapi.hook.Hooks.hooked.contains("FakeNavigationCluster.updateTBTTrapInfo/17")
-                && hmgapi.hook.Hooks.hooked.contains("FakeNavigationCluster.updateTBTTrapInfoNew/1"),
-                "the car navigation's two trap calls hooked by name: " + hmgapi.hook.Hooks.hooked);
+        ModContext missing = enabled();
+        missing.missingTraps = true;
+        TrapBar.install(missing, null);
+        check(missing.hooks.isEmpty(), "no bar callbacks on an unmapped firmware");
+        check(hmgapi.hook.Hooks.hooked.isEmpty(), "no direct cluster hooks");
         int[] nav = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 60, 14, 15, 16, 17 };
+        int[] empty = {0,0,3,0,0,0,0,0,0,0,0,20,0,0,3,1,0,0,0,0,10,0};
+        int[] view=TrapBar.display(empty,true);
+        check(view[12]==255 && view[11]==20 && view[20]==10 && empty[12]==0 && TrapBar.display(empty,false)==empty,
+               "only an empty speed sign, preserving the bar, original and country");
+        for(int i=0;i<empty.length;i++) if(i!=11) {
+            int[] other = empty.clone();
+            other[i]++;
+            check(TrapBar.display(other,true)==other,"pass unknown and warning data "+i);
+        }
         int[] w = TrapBar.withBar(nav, 70);
         check(w[TrapBar.BAR] == 70 && w[12] == 60 && nav[TrapBar.BAR] == 0, "withBar: the level in, the speed limit (60) kept, the original as it was");
         check(TrapBar.withBar(null, 40)[12] == 255 && TrapBar.withBar(null, 40)[TrapBar.BAR] == 40, "no navigation frame yet: the empty one (no limit) with the level");
         check(TrapBar.active(50, 1000, 6000, true) && !TrapBar.active(50, 1000, 6001, true), "a level is good for 5 s");
         check(!TrapBar.active(50, 1000, 2000, false) && !TrapBar.active(0, 1000, 2000, true), "not without a phone guiding, nor at 0");
+        ModContext mapped = enabled();
+        TrapBar.install(mapped, null);
         hmgapi.hook.FakeNavigationCluster.bars.clear();
         TrapBar.resend(null, 50);
         TrapBar.resend(null, 10);
@@ -288,8 +332,18 @@ public final class AaSupportTest {
         check(hmgapi.hook.FakeNavigationCluster.bars.equals(java.util.Arrays.asList(50, 10, 0)) && hmgapi.hook.Points.made == 1,
                 "before the navigation's first frame: 50, 10, then 0 too, on one NavigationCluster made here (review of #7): "
                         + hmgapi.hook.FakeNavigationCluster.bars + ", made " + hmgapi.hook.Points.made);
+        Object[] original = Arrays.stream(nav).boxed().toArray();
+        Object[] frame = original.clone();
+        mapped.hooks.get("framework.NavigationCluster.updateTbtTrapInfo").before(new hmgapi.hook.FakeNavigationCluster(), frame);
+        check(Arrays.equals(original, frame), "stock navigation frame is intact");
+        TrapBar.resend(null, 40);
+        check(hmgapi.hook.FakeNavigationCluster.bars.equals(Arrays.asList(50,10,0,40)),
+                "mapped int method can still send a new level");
+        check(hmgapi.hook.Hooks.hooked.isEmpty(), "no fallback to raw callbacks");
         System.out.println("ok    distance bar in the trap frame: " + (checks - before) + " checks");
         before = checks;
+        check(NaviArrival.heading(270)==90 && NaviArrival.heading(0)==0 && NaviArrival.heading(112.5f)==248 &&
+                 NaviArrival.heading(Float.NaN)==-1 && NaviArrival.heading(23)==-1,"inverse stock compass, reject invalid frames");
         Object[] compass = { 8, 0, 112.5f, 0f, 0, 0, 0, 0, -1 };
         check(NaviArrival.hold(compass, 1000, 2000) && Integer.valueOf(3).equals(compass[0]) && Integer.valueOf(-3).equals(compass[4]),
                 "the navigation's compass becomes the arrival frame while held");
