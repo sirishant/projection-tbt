@@ -99,7 +99,22 @@ public final class AaTurnsTest {
         expect("tick, nothing changed: nothing sent");
         Car.unit = Car.DISTANCE_KM;
         h.delayed.run();
-        expect("owner switched to km: resent", "sub 16.0 0 1 8 0 1 1 0.0 -1 1");
+        expect("owner switched to km: nearest tenth, ETA and point retained", "sub 16.1 0 1 8 0 1 1 0.0 -1 1");
+        boolean savedHud = t.arHud;
+        t.arHud = false;
+        int[] raw = {0, 94, 95, 294, 295, 324, 325, 968, 974, 975, 999, 1000, 1049, 1050, 1149, 1150, 1950, 1970, 9999, 34651};
+        int[] shown = {0, 90, 100, 290, 300, 300, 350, 950, 950, 1000, 1000, 1000, 1000, 1100, 1100, 1200, 2000, 2000, 10000, 34700};
+        for (int j = 0; j < raw.length; j++) {
+            t.nextTurnDistance(raw[j], 1800000000, 0, AaTurns.FLAG_TRIP | AaTurns.KILOMETERS_P1);
+            boolean km = shown[j] >= 1000;
+            expect("destination from " + raw[j] + " m",
+                    "sub " + (km ? shown[j] / 1000f : (float) shown[j]) + " 0 " + (km ? 1 : 0) + " 8 0 1 1 0.0 -1 1");
+            check("raw trip remains " + raw[j], t.tripMeters == raw[j]);
+        }
+        t.arHud = true;
+        t.nextTurnDistance(968, 1800000000, 0, AaTurns.FLAG_TRIP | METERS);
+        expect("AR HUD preserves precise metres", "sub 968.0 0 0 8 0 1 1 0.0 -1 1");
+        t.arHud = savedHud;
         Car.unit = Car.DISTANCE_MILES;
 
         t.status(2);

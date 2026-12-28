@@ -1,4 +1,4 @@
-> **[Creta Electric India · 1.0.0-beta.1.creta.19](CRETA-260902.md)** · SU2IEV 260902 source snapshot, 28 December 2026. The general project documentation follows.
+> **[Creta Electric India · 1.0.0-beta.1.creta.20](CRETA-260902.md)** · SU2IEV 260902 USB candidate, 28 December 2026. The general project documentation follows.
 
 # Phone Turn-by-Turn for HMG-API (CarPlay + Android Auto)
 

@@ -2295,13 +2295,22 @@ final class AaTurns {
         int m = tripMeters, u = tripUnit;
         int usm = Car.distanceUnit(context);
         lastUsm = usm;
-        if (usm == Car.DISTANCE_KM) u = m < 1000 ? METERS : KILOMETERS;
+        if (usm == Car.DISTANCE_KM) u = METERS;
         else if (usm == Car.DISTANCE_MILES) u = m < 161 ? FEET : MILES;
         int whole, tenths = 0, cu;
-        if (u == KILOMETERS || u == KILOMETERS_P1 || (u != MILES && u != MILES_P1 && u != FEET && u != YARDS && m >= 1000)) {
-            whole = m / 1000;
-            tenths = m % 1000 / 100;
-            cu = Cluster.UNIT_KM;
+        if (u != MILES && u != MILES_P1 && u != FEET && u != YARDS) {
+            // The trip callback carries raw metres. The turn card already gets Maps'
+            // rounded km. Truncating 1970 m to 1.9 km can put it below a 2.0 km turn.
+            // Round once, before selecting the unit. Keep tripMeters raw for arrival.
+            if (m >= 1000 || (!arHud && m >= 975)) {
+                int t = m / 100 + (m % 100 >= 50 ? 1 : 0);
+                whole = t / 10;
+                tenths = t % 10;
+                cu = Cluster.UNIT_KM;
+            } else {
+                whole = arHud ? m : NearWindow.mapsShown(m);
+                cu = Cluster.UNIT_M;
+            }
         } else if (u == MILES || u == MILES_P1) {
             int t = m * 10 / 1609;
             tenths = t % 10;
@@ -2310,12 +2319,9 @@ final class AaTurns {
         } else if (u == FEET) {
             whole = m * 3281 / 1000;
             cu = Cluster.UNIT_FT;
-        } else if (u == YARDS) {
+        } else {  // YARDS
             whole = m * 1094 / 1000;
             cu = Cluster.UNIT_YD;
-        } else {
-            whole = m;
-            cu = Cluster.UNIT_M;
         }
         int hour = -1, minute = -1, timeType = -1, timeFormat = -1;
         int s = tripSeconds;
