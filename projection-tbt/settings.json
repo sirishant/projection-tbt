@@ -4,7 +4,7 @@
     {
       "key": "tbt_gal6",
       "type": "toggle",
-      "default": false,
+      "default": true,
       "title": "Android Auto 6.0",
       "apply": "restart",
       "description": "Experimental on Creta 260902. Uses the built-in USB and wireless connections. Switch off and restart the head unit to return to Android Auto protocol 1.6 if projection or sound fails."

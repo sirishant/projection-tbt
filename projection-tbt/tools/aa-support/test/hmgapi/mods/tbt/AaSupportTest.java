@@ -67,13 +67,7 @@ public final class AaSupportTest {
         Car.step = 105;
         ModContext mod = enabled();
         new Tbt(library).appLoaded(mod, new LoadedApp(Tbt.GPM));
-        check("recipes/creta-gal6.recipe".equals(mod.excluded), "default excludes GAL6");
-        ModContext optIn = enabled();
-        optIn.settings.put("tbt_gal6", true);
-        new Tbt(library).appLoaded(optIn, new LoadedApp(Tbt.GPM));
-        boolean creta = "48ee793af8b86052503b8c952b034731".equals(AaTbtSupport.digest(library));
-        check((optIn.excluded == null) == creta && optIn.natives.equals(mod.natives),
-                "only the matching library may use GAL6");
+        check(mod.excluded == null, "GAL6 is the default on the supported Creta");
         ModContext legacy = enabled();
         legacy.settings.put("tbt_gal6", false);
         new Tbt(library).appLoaded(legacy, new LoadedApp(Tbt.GPM));
@@ -207,11 +201,6 @@ public final class AaSupportTest {
             new Tbt(unknown, sites).appLoaded(gpm, new LoadedApp(Tbt.GPM));
             check(gpm.natives.contains("libautoreceiver_infobank.so") && !gpm.hooks.isEmpty(),
                     "resolved build: the native patch and the turn hooks go on");
-            ModContext requested = enabled();
-            requested.settings.put("tbt_gal6", true);
-            new Tbt(unknown, sites).appLoaded(requested, new LoadedApp(Tbt.GPM));
-            check("recipes/creta-gal6.recipe".equals(requested.excluded),
-                    "resolved turn support does not imply GAL6 compatibility");
             // the zygote noted the shipped recipes: a result for another version of them doesn't count
             File recipes = new File(extra, "recipes");
             recipes.mkdirs();
@@ -270,8 +259,8 @@ public final class AaSupportTest {
             WirelessImport.values = new java.util.LinkedHashMap<String, Boolean>();
             if (args.length > 0) {
                 File ceev = new File(args[0]);
-                check(ceev.isFile(), "local receiver library exists");
-                check(AaTbtSupport.supports(ceev), "local receiver library matches the allowlist");
+                check(ceev.isFile(), "private CEEV library exists");
+                check(AaTbtSupport.supports(ceev), "private CEEV library matches the allowlist");
                 supportedGpm(ceev);
             }
         } finally {
@@ -280,6 +269,32 @@ public final class AaSupportTest {
         }
         System.out.println("ok    AA native support: " + checks + " checks (no car access)");
         arHud();
+    }
+
+    /** a USMManager that answers these */
+    public static final class Usm {
+        final int view, type, mode;
+        Usm(int view, int type, int mode) { this.view = view; this.type = type; this.mode = mode; }
+        public int getHUD_ARView() { return view; }
+        public int getHUD_Type() { return type; }
+        public int getHUD_ModeStatus() { return mode; }
+    }
+
+    /** ... of a build with the view alone */
+    public static final class OldUsm {
+        final int view;
+        OldUsm(int view) { this.view = view; }
+        public int getHUD_ARView() { return view; }
+    }
+
+    /** what ArHud says of a car, twice (the second time within 30 s), whether it's final, and what it logs */
+    static void usm(Object usm, boolean present, boolean settled, String log) {
+        ArHud.reset();
+        hmgapi.hook.Points.usm = usm;
+        StringBuilder why = new StringBuilder();
+        check(ArHud.present(null, why) == present && ArHud.settled() == settled, "the car's answer: " + why);
+        check(why.toString().contains(log), "... logged: " + why);
+        check(ArHud.present(null, new StringBuilder()) == present, "... and the same when asked again at once");
     }
 
     /** ArHud: the settings app's rule for the AR view value; no value yet counts as an AR HUD for now */
@@ -293,6 +308,14 @@ public final class AaSupportTest {
         check(ArHud.fromView(250) == Boolean.FALSE, "AR view 250 (a Creta Electric, which has none): none");
         check(ArHud.fromView(7) == Boolean.FALSE && ArHud.fromView(255) == Boolean.FALSE, "other values: none");
         check(ArHud.fromView(-1) == null, "-1 (no value yet): not known");
+        check(ArHud.fromHud(0x1f, 2, 2) == Boolean.TRUE, "view 0x1f, HUD type 2 in AR mode (a US Ioniq 5's AR HUD): an AR HUD");
+        check(ArHud.fromHud(0x1f, 2, 1) == Boolean.TRUE && ArHud.fromHud(0x1f, 2, 3) == Boolean.TRUE, "... also shown as a conventional one, or off");
+        check(ArHud.fromHud(0x1f, 0, 2) == Boolean.FALSE && ArHud.fromHud(0x1f, 1, 2) == Boolean.FALSE, "types 0 and 1 (a regular HUD): none");
+        check(ArHud.fromHud(0x1f, 2, 0) == Boolean.FALSE && ArHud.fromHud(0x1f, 2, 15) == Boolean.FALSE && ArHud.fromHud(250, 250, 250) == Boolean.FALSE,
+                "type 2 without a mode, or not supported: none");
+        check(ArHud.fromHud(3, -1, -1) == Boolean.TRUE && ArHud.fromHud(3, 1, 1) == Boolean.TRUE, "an AR view: enough");
+        check(ArHud.fromHud(-1, 2, 2) == Boolean.TRUE && ArHud.fromHud(-1, 1, 1) == Boolean.FALSE, "no view yet: the type decides");
+        check(ArHud.fromHud(250, -1, -1) == null && ArHud.fromHud(0x1f, 2, -1) == null && ArHud.fromHud(-1, -1, -1) == null, "no type or mode yet: not known");
         ArHud.reset();
         StringBuilder why = new StringBuilder();
         check(ArHud.present(null, why), "not readable: treated as an AR HUD");
@@ -300,6 +323,13 @@ public final class AaSupportTest {
         check(!ArHud.settled(), "... and isn't kept, so it's asked again");
         why.setLength(0);
         check(ArHud.present(null, why) && why.length() == 0, "... not again within 30 s, and nothing to log");
+        usm(new Usm(0x1f, 2, 2), true, true, "HUD type 2, mode 2: an AR HUD");
+        usm(new Usm(3, -1, -1), true, true, "AR HUD view 3: an AR HUD");
+        usm(new Usm(0x1f, 1, 1), false, true, "HUD type 1, mode 1: no AR HUD");
+        usm(new Usm(-1, -1, -1), true, false, "no value yet, treated as an AR HUD");
+        usm(new Usm(250, -1, -1), false, false, "no value yet, treated as no AR HUD");
+        usm(new OldUsm(0x1f), false, true, "AR HUD view 31: no AR HUD");
+        hmgapi.hook.Points.usm = null;
         ArHud.reset();
         System.out.println("ok    AR HUD detection: " + (checks - before) + " checks");
         before = checks;

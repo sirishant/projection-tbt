@@ -22,7 +22,6 @@ public final class Tbt extends ModEntry {
     /** HMG-API's resolved relocatable recipes (AaTbtSupport.SITES) */
     private final java.io.File sites;
     private Boolean aaTbtSupported;
-    private String aaDigest;
 
     public Tbt() {
         this(new java.io.File("/system/lib/libautoreceiver_infobank.so"), AaTbtSupport.SITES);
@@ -40,11 +39,7 @@ public final class Tbt extends ModEntry {
 
     /** a fixed recipe's build, or one HMG-API 2.0 resolved a relocatable recipe for (AaTbtSupport) */
     private boolean aaTbtSupported(ModContext mod) {
-        if (aaTbtSupported == null) {
-            aaDigest = AaTbtSupport.digest(aaLibrary);
-            aaTbtSupported = aaDigest != null && (AaTbtSupport.supportsDigest(aaDigest)
-                    || AaTbtSupport.resolved(sites, mod.id, aaDigest));
-        }
+        if (aaTbtSupported == null) aaTbtSupported = AaTbtSupport.supports(aaLibrary, sites, mod.id);
         return aaTbtSupported;
     }
 
@@ -217,18 +212,10 @@ public final class Tbt extends ModEntry {
             return;
         }
         // the AA library: Creta GAL 6.0 or legacy 1.6 and the turn-by-turn extras packed into its callbacks, in memory (file stays stock)
-        boolean modern = mod.settingBoolean("tbt_gal6", false)
-                && "48ee793af8b86052503b8c952b034731".equals(aaDigest);
+        boolean modern = mod.settingBoolean("tbt_gal6", true);
         mod.log("Android Auto requested profile " + (modern ? "6.0 on Creta 260902" : "1.6"));
         if (modern) mod.nativePatch(app, "libautoreceiver_infobank.so");
-        else {
-            try {
-                mod.nativePatchExcept(app, "libautoreceiver_infobank.so", "recipes/creta-gal6.recipe");
-            } catch (NoSuchMethodError missing) {
-                mod.log("Android Auto: stock receiver retained. This runtime lacks profile selection.");
-                return;
-            }
-        }
+        else mod.nativePatchExcept(app, "libautoreceiver_infobank.so", "recipes/creta-gal6.recipe");
         mod.hook(cl, "gpm.navigation_status.init", new MethodHook() {
             @Override
             protected void beforeHookedMethod(Param p) {
