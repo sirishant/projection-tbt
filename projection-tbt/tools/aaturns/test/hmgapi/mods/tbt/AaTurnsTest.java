@@ -1401,11 +1401,12 @@ public final class AaTurnsTest {
             check("ignore invalid planned seconds " + bad, t.plannedTime == null);
         }
         check("distinct cluster budgets", "North Avenue Railway Station".equals(RoadLine.page("North Avenue Railway Station"))
-                && RoadLine.card("North Avenue Railway Station").equals("North Ave Railway"));
+                && RoadLine.card("North Avenue Railway Station").equals("N Ave Railway Stn"));
         check("stock list name uses 40 bytes", "Lake View South Road".equals(
                 RoadLine.listName("Lake View South Road")));
-        check("stock list name avoids split word", "Lake View South Rd".equals(
+        check("stock list preserves both directions", "Lake View S Rd W".equals(
                 RoadLine.listName("Lake View South Road West")));
+        roadLabels();
         check("long town pair", "H-Ranebennur Rd".equals(RoadLine.card("Honnalli-Ranebennur Rd")));
         check("toward kept useful", "To Independence Rd".equals(RoadLine.card("toward Independence Rd")));
         check("whole route shield", "Exit 2 - NH 48".equals(RoadLine.card("Exit 2 - Stay on NH 48")));
@@ -1417,6 +1418,45 @@ public final class AaTurnsTest {
         check("rerouting clears station", t.chargeLabel == null);
         t.status(2);
         check("no stale charge at stop", t.stopAddress == null && t.chargeLabel == null);
+    }
+
+    static void roadLabels() {
+        check("short names keep their spelling", "Park Road".equals(RoadLine.card("Park Road")));
+        check("fitting titles survive", "Shri Mira Park".equals(RoadLine.card("Shri Mira Park")));
+        // Vary the prefix and the type independently. The name is synthetic.
+        for (String title : new String[]{"Dr", "Shri", "Prof.", "Sir"}) {
+            for (String[] type : new String[][]{{"Road", "Rd"}, {"Hospital", "Hosp"},
+                    {"Temple", "Tpl"}, {"Station", "Stn"}, {"University", "Univ"}}) {
+                String raw = title + " Alexandra Henderson " + type[0];
+                check("preserve the name on " + raw, ("A Henderson " + type[1]).equals(RoadLine.card(raw))
+                        && "Alexandra Henderson".equals(RoadLine.listName(raw)));
+            }
+        }
+        check("unlisted place type", "Willowbrook".equals(
+                RoadLine.card("Toward Shri Willowbrook Observatory")));
+        check("avoid just an initial", RoadLine.card("Shri A Verylongstreetname Boulevard").startsWith("Verylong"));
+        check("avoid losing the surname", "A B Henderson Rd".equals(RoadLine.card("Alexandra Blake Henderson Road")));
+        check("whole identifying phrase", "Westminster Bridge".equals(RoadLine.card("Westminster Bridge Road")));
+        check("French words", "Rue République".equals(RoadLine.card("Rue de la République")));
+        check("Spanish words", "Calle Generalísimo".equals(RoadLine.card("Calle del Generalísimo")));
+        check("Portuguese words", "São João Batista".equals(RoadLine.card("Rua São João Batista")));
+        check("combining marks", "Café de la Paix".equals(RoadLine.card("Cafe\u0301 de la Paix")));
+        check("non Latin scripts", "ಅಶೋಕ ರಸ್ತೆ".equals(RoadLine.card("ಅಶೋಕ ರಸ್ತೆ"))
+                && "الملك عبد العزيز".equals(RoadLine.card("شارع الملك عبد العزيز"))
+                && "Александра Пушкина".equals(RoadLine.card("улица Александра Пушкина")));
+        check("whole route in alias", "US Route 66".equals(RoadLine.card("Northern Connector / US Route 66"))
+                && "A-1234".equals(RoadLine.card("Promenade Boulevard / A-1234")));
+        check("no partial route digits", !"Exit 123".equals(RoadLine.compact("Exit 12345", 8)));
+        check("no embedded control", "Lake Rd".equals(RoadLine.card("Lake\n\u202eRd")));
+        String longName = "東京都千代田区丸の内中央通り";
+        check("wide scripts use shorter card", RoadLine.card(longName).equals("東京都千代田区丸…")
+                && longName.equals(RoadLine.page(longName)));
+        for (String label : new String[] {longName, "Shri A Verylongstreetname Boulevard",
+                "Avenue des Champs-Élysées", "श्री शिवाजी महाराज मार्ग", "Riverside / A-1234"}) {
+            check("cluster field sizes: " + label, RoadLine.fits(RoadLine.card(label), RoadLine.CARD)
+                    && RoadLine.fits(RoadLine.listName(label), 20)
+                    && RoadLine.fits(RoadLine.page(label), RoadLine.PAGE));
+        }
     }
 
     static void numberedCircle() {
